@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>GOOOD Lift OCR v1.13</title>
+  <title>GOOOD Lift OCR v1.14</title>
 
   <!-- PWA & Mobile Web App Meta Tags -->
   <link rel="manifest" href="manifest.json">
@@ -46,6 +46,7 @@
     .row { display: flex; gap: 8px; }
     .row > * { flex: 1; }
     .hidden { display: none !important; }
+    input.invalid, select.invalid { border-color: var(--danger) !important; box-shadow: 0 0 0 1px var(--danger); }
 
     /* WSKAŹNIKI DWUBOJU W PROFILU */
     .total-score-box { background: #0b1120; border: 1px solid var(--accent); border-radius: 10px; padding: 12px; margin-top: 12px; display: flex; justify-content: space-around; text-align: center; }
@@ -89,10 +90,17 @@
 <body>
 
 <div class="container">
-  <h1>🏋️‍♂️ GOOOD Lift OCR <span class="version-tag">v1.13</span></h1>
+  <h1>🏋️‍♂️ GOOOD Lift OCR <span class="version-tag">v1.14</span></h1>
 
   <!-- KROK 1: PROFIL I PARAMETRY -->
   <div id="step-1" class="card">
+    <div id="resume-banner" class="hidden" style="background: #1a2234; border-left: 5px solid var(--warning); border-radius: 10px; padding: 12px; margin-bottom: 12px;">
+      <div id="resume-banner-text" style="font-size: 0.9rem; line-height: 1.4; margin-bottom: 8px;"></div>
+      <div class="row">
+        <button class="btn-primary" style="margin-top: 0; background: var(--success); color: #090d16;" onclick="resumeSession()">Wznów trening</button>
+        <button class="btn-secondary" onclick="discardSession()">Odrzuć</button>
+      </div>
+    </div>
     <h2>1. Profil & Parametry sesji</h2>
     
     <div class="row" style="align-items: flex-end;">
@@ -394,13 +402,61 @@
 
 <script>
 // --- STAN APLIKACJI I BAZA LOKALNA ---
+// Bezpieczny dostęp do localStorage: uszkodzony wpis nie wywala aplikacji
+// (surowa treść jest odkładana pod kluczem "<klucz>__corrupt").
+function lsGetString(key) {
+  try { return localStorage.getItem(key); } catch (e) { return null; }
+}
+function lsGetJSON(key, fallback) {
+  const raw = lsGetString(key);
+  if (raw === null) return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch (e) {
+    console.warn('Uszkodzony wpis localStorage:', key, e);
+    try { localStorage.setItem(key + '__corrupt', raw); } catch (e2) {}
+    return fallback;
+  }
+}
+let lsWarned = false;
+function lsSet(key, value) {
+  try {
+    localStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value));
+    return true;
+  } catch (e) {
+    console.warn('Błąd zapisu localStorage:', key, e);
+    if (!lsWarned) {
+      lsWarned = true;
+      alert('Nie udało się zapisać danych w pamięci przeglądarki (pamięć pełna lub zablokowana). Zrób kopię (Eksportuj Profil).');
+    }
+    return false;
+  }
+}
+function lsRemove(key) {
+  try { localStorage.removeItem(key); } catch (e) {}
+}
+
+const DEFAULT_PROFILES = [
+  { id: 'default', name: 'Marcin', gender: 'male', age: 35, bodyweight: 85.0, snatch: 100, clean: 130, jerk: 125, barWeight: 20, weightStep: 2.5 }
+];
+
+function sanitizeProfiles(arr) {
+  if (!Array.isArray(arr)) return null;
+  const ok = arr.filter(p => p && typeof p === 'object' && typeof p.id === 'string' && typeof p.name === 'string');
+  return ok.length ? ok : null;
+}
+
 let appData = {
-  profiles: JSON.parse(localStorage.getItem('wl_profiles')) || [
-    { id: 'default', name: 'Marcin', gender: 'male', age: 35, bodyweight: 85.0, snatch: 100, clean: 130, jerk: 125, barWeight: 20, weightStep: 2.5 }
-  ],
-  currentProfileId: localStorage.getItem('wl_cur_profile') || 'default',
-  history: JSON.parse(localStorage.getItem('wl_history')) || []
+  profiles: sanitizeProfiles(lsGetJSON('wl_profiles', null)) || DEFAULT_PROFILES,
+  currentProfileId: lsGetString('wl_cur_profile') || 'default',
+  history: (() => {
+    const h = lsGetJSON('wl_history', []);
+    return Array.isArray(h) ? h.filter(x => x && typeof x === 'object') : [];
+  })()
 };
+if (!appData.profiles.some(p => p.id === appData.currentProfileId)) {
+  appData.currentProfileId = appData.profiles[0].id;
+}
 
 let activeWorkout = {
   plan: [],
@@ -415,7 +471,11 @@ let activeWorkout = {
   totalTonnage: 0,
   totalExercisesCount: 0,
   intensityMultiplier: 1.0,
-  weightStep: 2.5
+  weightStep: 2.5,
+  overtime: 0,
+  lastTick: 0,
+  lastSave: 0,
+  phase: 'idle'   // idle | training | cooldown
 };
 
 let cooldownInterval = null;
@@ -484,11 +544,6 @@ function playBeep(freq = 600, duration = 0.15) {
   }
 }
 
-function parseRepsNumber(repsStr) {
-  if (typeof repsStr === 'number') return repsStr;
-  return repsStr.split('+').reduce((sum, part) => sum + (parseInt(part.trim(), 10) || 0), 0);
-}
-
 // --- PROFILE ---
 function initProfiles() {
   const select = document.getElementById('profile-select');
@@ -506,35 +561,68 @@ function initProfiles() {
 function loadSelectedProfile() {
   const id = document.getElementById('profile-select').value;
   appData.currentProfileId = id;
-  localStorage.setItem('wl_cur_profile', id);
+  lsSet('wl_cur_profile', id);
   const p = appData.profiles.find(x => x.id === id);
   if (p) {
-    document.getElementById('p-gender').value = p.gender || 'male';
-    document.getElementById('p-age').value = p.age || 30;
-    document.getElementById('p-bodyweight').value = p.bodyweight || 85.0;
-    document.getElementById('p-snatch').value = p.snatch || 100;
-    document.getElementById('p-clean').value = p.clean || 130;
-    document.getElementById('p-jerk').value = p.jerk || p.clean || 125;
-    document.getElementById('p-bar').value = p.barWeight || 20;
-    document.getElementById('p-weight-step').value = p.weightStep || 2.5;
+    document.querySelectorAll('#step-1 .invalid').forEach(e => e.classList.remove('invalid'));
+    document.getElementById('p-gender').value = p.gender === 'female' ? 'female' : 'male';
+    document.getElementById('p-age').value = p.age ?? 30;
+    document.getElementById('p-bodyweight').value = p.bodyweight ?? 85.0;
+    document.getElementById('p-snatch').value = p.snatch ?? 100;
+    document.getElementById('p-clean').value = p.clean ?? 130;
+    document.getElementById('p-jerk').value = p.jerk ?? p.clean ?? 125;
+    document.getElementById('p-bar').value = p.barWeight ?? 20;
+    document.getElementById('p-weight-step').value = p.weightStep ?? 2.5;
     updateTotalScore();
   }
 }
 
+// Walidacja pól profilu: brak cichych wartości domyślnych — błędne pole jest podświetlone,
+// a poprzednia poprawna wartość zostaje w pamięci.
+const PROFILE_FIELDS = [
+  { id: 'p-age', key: 'age', label: 'Wiek', min: 5, max: 100, int: true },
+  { id: 'p-bodyweight', key: 'bodyweight', label: 'Waga ciała', min: 20, max: 300 },
+  { id: 'p-snatch', key: 'snatch', label: 'Rwanie 1RM', min: 1, max: 500 },
+  { id: 'p-clean', key: 'clean', label: 'Zarzut 1RM', min: 1, max: 500 },
+  { id: 'p-jerk', key: 'jerk', label: 'Podrzut 1RM', min: 1, max: 500 },
+  { id: 'p-bar', key: 'barWeight', label: 'Waga gryfu', min: 1, max: 50 },
+  { id: 'p-weight-step', key: 'weightStep', label: 'Skok wagi', min: 0.25, max: 10 }
+];
+
+function readProfileField(f) {
+  const el = document.getElementById(f.id);
+  const v = f.int ? parseInt(el.value, 10) : parseFloat(el.value);
+  const ok = Number.isFinite(v) && v >= f.min && v <= f.max;
+  el.classList.toggle('invalid', !ok);
+  return { ok, v };
+}
+
 function saveCurrentProfileInputs() {
   const p = appData.profiles.find(x => x.id === appData.currentProfileId);
-  if (p) {
-    p.gender = document.getElementById('p-gender').value || 'male';
-    p.age = parseInt(document.getElementById('p-age').value, 10) || 30;
-    p.bodyweight = parseFloat(document.getElementById('p-bodyweight').value) || 85.0;
-    p.snatch = parseFloat(document.getElementById('p-snatch').value) || 100;
-    p.clean = parseFloat(document.getElementById('p-clean').value) || 130;
-    p.jerk = parseFloat(document.getElementById('p-jerk').value) || 125;
-    p.barWeight = parseFloat(document.getElementById('p-bar').value) || 20;
-    p.weightStep = parseFloat(document.getElementById('p-weight-step').value) || 2.5;
-    localStorage.setItem('wl_profiles', JSON.stringify(appData.profiles));
-    updateTotalScore();
+  if (!p) return;
+  p.gender = document.getElementById('p-gender').value === 'female' ? 'female' : 'male';
+  PROFILE_FIELDS.forEach(f => {
+    const r = readProfileField(f);
+    if (r.ok) p[f.key] = r.v;
+  });
+  lsSet('wl_profiles', appData.profiles);
+  updateTotalScore();
+}
+
+function validateProfileInputs() {
+  return PROFILE_FIELDS.filter(f => !readProfileField(f).ok).map(f => f.label);
+}
+
+// Zapisuje i weryfikuje profil; przy błędzie wraca do kroku 1 i blokuje dalsze akcje.
+function requireValidProfile() {
+  saveCurrentProfileInputs();
+  const bad = validateProfileInputs();
+  if (bad.length > 0) {
+    showStep(1);
+    alert('Uzupełnij poprawnie pola profilu (zaznaczone na czerwono): ' + bad.join(', ') + '.');
+    return false;
   }
+  return true;
 }
 
 function updateTotalScore() {
@@ -564,7 +652,7 @@ function createNewProfile() {
   const newP = { id: 'p_' + Date.now(), name, gender: 'male', age: 30, bodyweight: 85.0, snatch: 80, clean: 105, jerk: 100, barWeight: 20, weightStep: 2.5 };
   appData.profiles.push(newP);
   appData.currentProfileId = newP.id;
-  localStorage.setItem('wl_profiles', JSON.stringify(appData.profiles));
+  lsSet('wl_profiles', appData.profiles);
   initProfiles();
 }
 
@@ -577,8 +665,8 @@ function deleteCurrentProfile() {
   if (confirm(`Czy na pewno chcesz bezpowrotnie usunąć profil "${curP.name}"?`)) {
     appData.profiles = appData.profiles.filter(x => x.id !== appData.currentProfileId);
     appData.currentProfileId = appData.profiles[0].id;
-    localStorage.setItem('wl_profiles', JSON.stringify(appData.profiles));
-    localStorage.setItem('wl_cur_profile', appData.currentProfileId);
+    lsSet('wl_profiles', appData.profiles);
+    lsSet('wl_cur_profile', appData.currentProfileId);
     initProfiles();
   }
 }
@@ -590,6 +678,21 @@ function exportProfile() {
   a.href = URL.createObjectURL(blob);
   a.download = `profil_${p.name}.json`;
   a.click();
+}
+
+// ========================================================
+// 🧮 LOGIKA CZYSTA (bez DOM) — pokryta testami w test_logic.js
+// ========================================================
+// <PURE-LOGIC-START>
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
+// Sumuje powtórzenia złożone, także z nawiasami: "3+3+(3+3)" = 12
+function parseRepsNumber(repsStr) {
+  if (typeof repsStr === 'number') return repsStr;
+  return String(repsStr).replace(/[()\s]/g, '').split('+')
+    .reduce((sum, part) => sum + (parseInt(part, 10) || 0), 0);
 }
 
 // ========================================================
@@ -650,22 +753,34 @@ const WL_LEXICON = {
   "batmany": { full: "Wznosy ramion bokiem (hantle)" }
 };
 
+
+// Normalizacja: małe litery, bez polskich znaków diakrytycznych
+function normalizeText(s) {
+  return String(s).toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+const WL_LEXICON_COMPILED = Object.entries(WL_LEXICON).map(([key, val]) => {
+  const nk = normalizeText(key);
+  const esc = nk.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return { key: nk, val, re: new RegExp('(^|[^a-z0-9&])' + esc + '(?=$|[^a-z0-9&])') };
+});
+
+// Zwraca bój bazowy (wg PIERWSZEGO rozpoznanego tokenu w nazwie), opis oraz flagę matched.
 function analyzeExerciseTerminology(rawName, fallbackBase = "snatch") {
-  const lower = rawName.toLowerCase();
-  let detectedBase = null;
-  let explanations = [];
-
-  for (const [key, val] of Object.entries(WL_LEXICON)) {
-    const regex = new RegExp("(^|\\s|[\\+\\-\\/\\(\\,])" + key.replace("+", "\\+") + "($\vert{}\\s\vert{}[\\+\\-\\/\\)\\,])", "i");
-    if (regex.test(lower)) {
-      if (val.base && !detectedBase) detectedBase = val.base;
-      explanations.push(val.full);
-    }
+  const n = normalizeText(rawName);
+  let hits = [];
+  for (const e of WL_LEXICON_COMPILED) {
+    const m = e.re.exec(n);
+    if (m) hits.push({ pos: m.index + m[1].length, len: e.key.length, val: e.val });
   }
-
+  // usuń trafienia zawarte w dłuższych (np. "rw" w "ciąg rw", "siad" w "siad przód")
+  hits = hits.filter(h => !hits.some(o => o !== h && o.len > h.len && o.pos <= h.pos && o.pos + o.len >= h.pos + h.len));
+  hits.sort((a, b) => a.pos - b.pos || b.len - a.len);
+  const firstBase = hits.find(h => h.val.base);
   return {
-    base: detectedBase || fallbackBase,
-    explanation: explanations.length > 0 ? explanations.join(" • ") : rawName
+    base: firstBase ? firstBase.val.base : fallbackBase,
+    explanation: hits.length > 0 ? hits.map(h => h.val.full).join(" • ") : rawName,
+    matched: !!firstBase
   };
 }
 
@@ -675,7 +790,7 @@ function generateProgressivePercentages(minPct, maxPct, setsCount) {
   const step = (maxPct - minPct) / (setsCount - 1);
   const percentages = [];
   for (let i = 0; i < setsCount; i++) {
-    percentages.push(Math.round(minPct + i * step));
+    percentages.push(Math.round((minPct + i * step) * 10) / 10);
   }
   return percentages;
 }
@@ -703,68 +818,107 @@ function calculatePlates(totalWeight, barWeight = 20) {
   return `Gryf ${barWeight} kg + po ${perSide.toFixed(2).replace('.00','')} kg na stronę [${platesUsed.join(' + ')}]`;
 }
 
+
+// Waga serii w rampie. Progresja wymuszona (min. +skok), ale NIGDY ponad sufit z widełek %Max.
+// Gdy brakuje stopni wagi na wszystkie serie, końcowe serie powtarzają ciężar sufitu.
+function buildRampWeights({ minPct, maxPct, sets, oneRM, intensity = 1, barWeight = 20, step = 2.5, barOnly = false }) {
+  if (barOnly) return Array(sets).fill(barWeight);
+  const pcts = generateProgressivePercentages(minPct, maxPct, sets);
+  const isRamp = maxPct > minPct;
+  const cap = roundToStep(Math.max(minPct, maxPct) * intensity / 100 * oneRM, barWeight, step);
+  const out = [];
+  let prev = null;
+  pcts.forEach(pct => {
+    let raw = (pct * intensity / 100) * oneRM;
+    if (pct <= 30 && minPct === maxPct) raw = pct;   // pojedyncze wartości ≤30 = kilogramy
+    let kg = roundToStep(raw, barWeight, step);
+    if (isRamp && prev !== null && kg > barWeight && kg <= prev) {
+      kg = Math.round((prev + step) * 100) / 100;
+      if (kg > cap) kg = Math.max(cap, prev);
+    }
+    out.push(kg);
+    prev = kg;
+  });
+  return out;
+}
+
 // --- PARSER TRENINGU ---
+// Obsługiwane zapisy po ukośniku:
+//   "3+3+3 powtórzenia, 3 serie"   "2+1 x 3" (powt. x serie, gdy lewa strona złożona)
+//   "3x2" lub "3 x 2" (serie x powt.)   "3+3+(3+3) powt."   procenty dziesiętne: "87.5", "60%"
+const PARSE_NUM = '\\d+(?:[.,]\\d+)?';
+const REPS_ATOM = '(?:\\d+|\\(\\s*\\d+(?:\\s*\\+\\s*\\d+)*\\s*\\))';
+const REPS_EXPR = REPS_ATOM + '(?:\\s*\\+\\s*' + REPS_ATOM + ')*';
+const RE_SETS_X_REPS = new RegExp('^\\s*(\\d+)\\s*[xX×]\\s*(' + REPS_EXPR + ')');
+const RE_REPS_X_SETS = new RegExp('^\\s*(' + REPS_EXPR + ')\\s*[xX×]\\s*(\\d+)(?!\\d)');
+const RE_REPS_ONLY = new RegExp('^\\s*(' + REPS_EXPR + ')');
+const RE_EXERCISE_HEADER = /^\d+\s*[\/\.\)]\s*[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]/;
+
+function parseNumberPl(s) { return parseFloat(String(s).replace(',', '.')); }
+
 function parseWorkoutTextLocal(text, defaultBase = "snatch") {
   const lines = text.split('\n').map(l => l.trim()).filter(l => l.length > 0);
   const plan = [];
   let currentExercise = null;
-  
-  for (let line of lines) {
-     if (/^\d+\s*[\/\.]\s*[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]/i.test(line)) {
-        let name = line.replace(/^\d+\s*[\/\.]\s*/, '').trim();
-        const analysis = analyzeExerciseTerminology(name, defaultBase);
-        currentExercise = { name: name, base: analysis.base, explanation: analysis.explanation };
-     } else if (currentExercise && line.includes('/')) {
-        let parts = line.split('/');
-        if (parts.length >= 2) {
-           let pctPart = parts[0].trim();
-           let minPct = 0, maxPct = 0;
-           
-           if (pctPart.toUpperCase().includes('GRYF')) {
-              minPct = 20; maxPct = 20;
-           } else {
-               let pctMatch = pctPart.match(/(\d+)\s*[-–—]\s*(\d+)/);
-               if (pctMatch) {
-                  minPct = parseInt(pctMatch[1], 10);
-                  maxPct = parseInt(pctMatch[2], 10);
-               } else {
-                  let singlePct = pctPart.match(/(\d+)/);
-                  if (singlePct) {
-                     minPct = parseInt(singlePct[1], 10);
-                     maxPct = minPct;
-                  }
-               }
-           }
-           
-           let restPart = parts[1].trim();
-           let repsMatch = restPart.match(/^([\d\+]+)/);
-           let reps = repsMatch ? repsMatch[1] : "1";
-           
-           let sets = 1; 
-           let setMatch = line.match(/(\d+)\s*(?:seri|ser|s\b|x\b)/i);
-           if (setMatch) {
-              sets = parseInt(setMatch[1], 10);
-           }
-           
-           if (minPct > 0) {
-              plan.push({
-                 name: currentExercise.name,
-                 base: currentExercise.base,
-                 minPercent: minPct,
-                 maxPercent: maxPct,
-                 reps: reps,
-                 sets: sets
-              });
-           }
+
+  for (const line of lines) {
+    if (RE_EXERCISE_HEADER.test(line)) {
+      const name = line.replace(/^\d+\s*[\/\.\)]\s*/, '').trim();
+      const analysis = analyzeExerciseTerminology(name, defaultBase);
+      currentExercise = { name, base: analysis.base, unmatched: !analysis.matched };
+    } else if (currentExercise && line.includes('/')) {
+      const slash = line.indexOf('/');
+      const pctPart = line.slice(0, slash).trim();
+      const restPart = line.slice(slash + 1).trim();
+
+      let minPct = 0, maxPct = 0, barOnly = false;
+      if (/GRYF/i.test(pctPart)) {
+        minPct = 20; maxPct = 20; barOnly = true;
+      } else {
+        const clean = pctPart.replace(/%/g, '');
+        const range = clean.match(new RegExp('(' + PARSE_NUM + ')\\s*[-–—]\\s*(' + PARSE_NUM + ')'));
+        if (range) {
+          minPct = parseNumberPl(range[1]);
+          maxPct = parseNumberPl(range[2]);
+        } else {
+          const single = clean.match(new RegExp(PARSE_NUM));
+          if (single) { minPct = parseNumberPl(single[0]); maxPct = minPct; }
         }
-     }
+      }
+
+      let reps = "1", sets = 1, m;
+      if ((m = restPart.match(RE_SETS_X_REPS))) {
+        sets = parseInt(m[1], 10); reps = m[2];
+      } else if ((m = restPart.match(RE_REPS_X_SETS))) {
+        reps = m[1]; sets = parseInt(m[2], 10);
+      } else if ((m = restPart.match(RE_REPS_ONLY))) {
+        reps = m[1];
+        const sm = restPart.slice(m[0].length).match(/(\d+)\s*(?:seri|ser\b|s\b)/i);
+        if (sm) sets = parseInt(sm[1], 10);
+      }
+      reps = reps.replace(/\s+/g, '');
+
+      if (minPct > 0) {
+        plan.push({
+          name: currentExercise.name,
+          base: currentExercise.base,
+          minPercent: minPct,
+          maxPercent: maxPct,
+          reps,
+          sets,
+          barOnly,
+          unmatched: currentExercise.unmatched
+        });
+      }
+    }
   }
   return plan;
 }
+// <PURE-LOGIC-END>
 
 function processText() {
   unlockAudioContext();
-  saveCurrentProfileInputs();
+  if (!requireValidProfile()) return;
   const textInput = document.getElementById('board-text').value.trim();
   const defaultBase = document.getElementById('session-main-lift') ? document.getElementById('session-main-lift').value : 'snatch';
 
@@ -787,7 +941,7 @@ function processText() {
 
 function loadMockPlan() {
   unlockAudioContext();
-  saveCurrentProfileInputs();
+  if (!requireValidProfile()) return;
   const mockPlan = [
     { name: "Ciąg + zakładanie + OHS", base: "snatch", minPercent: 20, maxPercent: 30, reps: "3+3+3", sets: 3 },
     { name: "RW na wys (pauza pod kolanem) + 2 biodra na siad", base: "snatch", minPercent: 40, maxPercent: 60, reps: "2+2", sets: 4 },
@@ -801,7 +955,7 @@ function loadMockPlan() {
 // --- GOTOWE TRENINGI 1RM ---
 function loadSnatch1RM() {
   unlockAudioContext();
-  saveCurrentProfileInputs();
+  if (!requireValidProfile()) return;
   
   const snatchPlanText = `1/ RWANIE
 30 / 5 powtórzeń, 1 seria
@@ -826,7 +980,7 @@ function loadSnatch1RM() {
 
 function loadCleanAndJerk1RM() {
   unlockAudioContext();
-  saveCurrentProfileInputs();
+  if (!requireValidProfile()) return;
 
   const cjPlanText = `1/ PODRZUT
 35 / 3 powtórzenia, 1 seria
@@ -852,6 +1006,13 @@ function renderPlanEditor(plan) {
   const container = document.getElementById('parsed-plan-container');
   container.innerHTML = '';
   plan.forEach((item, index) => {
+    const analysis = analyzeExerciseTerminology(item.name, item.base || 'snatch');
+    const baseLabel = { snatch: 'Rwanie', clean: 'Zarzut', jerk: 'Podrzut' }[item.base] || item.base;
+    const hint = analysis.matched
+      ? `<div style="font-size: 0.78rem; color: var(--text-muted); margin: -4px 0 10px;">${escapeHtml(analysis.explanation)}</div>`
+      : `<div style="font-size: 0.8rem; color: var(--warning); margin: -4px 0 10px;">⚠ Nie rozpoznano boju w nazwie — przyjęto: ${escapeHtml(baseLabel)}. Sprawdź wybór poniżej.</div>`;
+    const barNote = item.barOnly
+      ? `<div style="font-size: 0.8rem; color: var(--accent); margin: -4px 0 10px;">Sam gryf (waga gryfu z profilu)</div>` : '';
     const div = document.createElement('div');
     div.style.marginBottom = '16px';
     div.style.padding = '12px';
@@ -859,7 +1020,8 @@ function renderPlanEditor(plan) {
     div.style.border = '1px solid var(--border)';
     div.style.borderRadius = '10px';
     div.innerHTML = `
-      <input type="text" value="${item.name}" id="plan-name-${index}" style="margin-bottom: 10px; font-weight: 800; font-size: 1.05rem; color: var(--accent);">
+      <input type="text" value="${escapeHtml(item.name)}" id="plan-name-${index}" style="margin-bottom: 10px; font-weight: 800; font-size: 1.05rem; color: var(--accent);">
+      ${hint}${barNote}
       <div class="row" style="margin-bottom: 10px;">
         <div style="flex: 1.5;">
           <label>Bój bazowy (1RM)</label>
@@ -871,21 +1033,21 @@ function renderPlanEditor(plan) {
         </div>
         <div style="flex: 1;">
           <label>% Min</label>
-          <input type="number" value="${item.minPercent || item.percent}" id="plan-min-${index}" style="text-align: center;">
+          <input type="number" step="any" value="${escapeHtml(item.minPercent ?? item.percent ?? '')}" id="plan-min-${index}" style="text-align: center;">
         </div>
         <div style="flex: 1;">
           <label>% Max</label>
-          <input type="number" value="${item.maxPercent || item.percent}" id="plan-max-${index}" style="text-align: center;">
+          <input type="number" step="any" value="${escapeHtml(item.maxPercent ?? item.percent ?? '')}" id="plan-max-${index}" style="text-align: center;">
         </div>
       </div>
       <div class="row">
         <div style="flex: 1;">
           <label>Powtórzenia</label>
-          <input type="text" value="${item.reps}" id="plan-reps-${index}" style="text-align: center;">
+          <input type="text" value="${escapeHtml(item.reps)}" id="plan-reps-${index}" style="text-align: center;">
         </div>
         <div style="flex: 1;">
           <label>Serie</label>
-          <input type="number" value="${item.sets}" id="plan-sets-${index}" style="text-align: center;">
+          <input type="number" value="${escapeHtml(item.sets)}" id="plan-sets-${index}" style="text-align: center;">
         </div>
       </div>
     `;
@@ -895,68 +1057,95 @@ function renderPlanEditor(plan) {
   showStep(2);
 }
 
+// Odczyt i walidacja edytora planu (krok 2). Zwraca tablicę pozycji albo null przy błędzie.
+function readPlanEditor() {
+  const items = [];
+  let firstBad = null;
+  const mark = (el, ok) => {
+    el.classList.toggle('invalid', !ok);
+    if (!ok && !firstBad) firstBad = el;
+  };
+  activeWorkout.plan.forEach((orig, index) => {
+    const nameEl = document.getElementById(`plan-name-${index}`);
+    const baseEl = document.getElementById(`plan-base-${index}`);
+    const minEl = document.getElementById(`plan-min-${index}`);
+    const maxEl = document.getElementById(`plan-max-${index}`);
+    const repsEl = document.getElementById(`plan-reps-${index}`);
+    const setsEl = document.getElementById(`plan-sets-${index}`);
+
+    const name = nameEl.value.trim();
+    const minPct = parseFloat(minEl.value);
+    const maxPct = parseFloat(maxEl.value);
+    const reps = repsEl.value.replace(/\s+/g, '');
+    const sets = parseInt(setsEl.value, 10);
+
+    mark(nameEl, name.length > 0);
+    mark(minEl, Number.isFinite(minPct) && minPct > 0 && minPct <= 200);
+    mark(maxEl, Number.isFinite(maxPct) && maxPct > 0 && maxPct <= 200);
+    mark(repsEl, /^[\d()+]+$/.test(reps) && parseRepsNumber(reps) > 0);
+    mark(setsEl, Number.isInteger(sets) && sets >= 1 && sets <= 30);
+
+    items.push({
+      name, base: baseEl.value, minPct, maxPct, reps, sets,
+      barOnly: !!orig.barOnly && minPct === 20 && maxPct === 20
+    });
+  });
+  if (firstBad) {
+    if (firstBad.scrollIntoView) firstBad.scrollIntoView({ block: 'center' });
+    alert('Popraw pola planu zaznaczone na czerwono.');
+    return null;
+  }
+  return items;
+}
+
 // --- START I OBSŁUGA TRENINGU ---
 function startWorkout() {
   unlockAudioContext();
-  saveCurrentProfileInputs();
+  if (!requireValidProfile()) return;
+  const items = readPlanEditor();
+  if (!items) return;
+
   const profile = appData.profiles.find(x => x.id === appData.currentProfileId);
   const totalMin = parseInt(document.getElementById('workout-time').value, 10) || 55;
   const intensityLevel = parseFloat(document.getElementById('session-intensity-level').value) || 1.0;
-  const userWeightStep = parseFloat(document.getElementById('p-weight-step').value) || 2.5;
+  const userWeightStep = profile.weightStep;
 
   activeWorkout.mainTimeMinutes = totalMin;
   activeWorkout.mainTimeRemaining = totalMin * 60;
+  activeWorkout.overtime = 0;
   activeWorkout.flattenedSets = [];
-  activeWorkout.totalExercisesCount = activeWorkout.plan.length;
+  activeWorkout.totalExercisesCount = items.length;
   activeWorkout.intensityMultiplier = intensityLevel;
   activeWorkout.weightStep = userWeightStep;
+  activeWorkout.isPaused = false;
+  resetPauseUI();
 
-  // 1. Spłaszczenie serii i kalkulacja wag czasowych oraz wymuszonej progresji rampy
-  activeWorkout.plan.forEach((item, index) => {
-    const name = document.getElementById(`plan-name-${index}`).value;
-    const base = document.getElementById(`plan-base-${index}`).value;
-    const minPct = parseFloat(document.getElementById(`plan-min-${index}`).value);
-    const maxPct = parseFloat(document.getElementById(`plan-max-${index}`).value);
-    const reps = document.getElementById(`plan-reps-${index}`).value;
-    const sets = parseInt(document.getElementById(`plan-sets-${index}`).value, 10);
+  // 1. Spłaszczenie serii i kalkulacja wag (progresja wymuszona, z sufitem %Max)
+  items.forEach((item, index) => {
+    const { name, base, minPct, maxPct, reps, sets, barOnly } = item;
 
     let baseWeight = profile.snatch;
     if (base === 'clean') baseWeight = profile.clean;
-    else if (base === 'jerk') baseWeight = profile.jerk || profile.clean;
+    else if (base === 'jerk') baseWeight = profile.jerk;
 
+    const weights = buildRampWeights({
+      minPct, maxPct, sets, oneRM: baseWeight, intensity: intensityLevel,
+      barWeight: profile.barWeight, step: userWeightStep, barOnly
+    });
     const progressivePcts = generateProgressivePercentages(minPct, maxPct, sets);
     const repsNum = parseRepsNumber(reps);
     const liftDuration = Math.round(15 + (repsNum * 2.5));
     const repsMultiplier = 1.0 + Math.max(0, repsNum - 2) * 0.05;
 
-    let prevKgInExercise = null;
-
-    progressivePcts.forEach((pct, sIdx) => {
+    weights.forEach((targetKg, sIdx) => {
+      const pct = progressivePcts[sIdx];
       const scaledPct = pct * intensityLevel;
-      let rawCalculatedKg = (scaledPct / 100) * baseWeight;
-
-      if (pct <= 30 && minPct === maxPct) {
-        rawCalculatedKg = pct;
-      }
-
-      let targetKg = roundToStep(rawCalculatedKg, profile.barWeight, userWeightStep);
-
-      // ZASADA WYMUSZONEJ PROGRESJI W RAMPIE:
-      // Jeżeli w serii występuje progres (minPct < maxPct), kolejne podejście musi wzrosnąć co najmniej o userWeightStep.
-      // WYJĄTEK: Zasada nie dotyczy serii, w których ciężar jest mniejszy lub równy wadze samej sztangi.
-      if (maxPct > minPct && prevKgInExercise !== null) {
-        if (targetKg > profile.barWeight && targetKg <= prevKgInExercise) {
-          targetKg = Math.round((prevKgInExercise + userWeightStep) * 100) / 100;
-        }
-      }
-      prevKgInExercise = targetKg;
-
-      const intensityMultiplier = scaledPct < 50 ? 0.75 : (scaledPct >= 75 ? 1.35 : 1.0);
-      const setWeightScore = intensityMultiplier * repsMultiplier;
+      const intensityWeight = scaledPct < 50 ? 0.75 : (scaledPct >= 75 ? 1.35 : 1.0);
+      const setWeightScore = intensityWeight * repsMultiplier;
 
       activeWorkout.flattenedSets.push({
         exerciseIndex: index + 1,
-        totalExercises: activeWorkout.totalExercisesCount,
+        totalExercises: items.length,
         name,
         base,
         targetKg,
@@ -966,19 +1155,18 @@ function startWorkout() {
         setWeightScore,
         setNum: sIdx + 1,
         totalSetsOfEx: sets,
-        percent: Math.round(scaledPct),
+        percent: baseWeight > 0 ? Math.round(targetKg / baseWeight * 100) : 0, // rzeczywisty % 1RM
         nominalPercent: pct,
         completed: false
       });
     });
   });
 
-  // 2. Precyzyjne zbilansowanie przerw w oknie całkowitego czasu sesji
+  // 2. Zbilansowanie przerw w oknie czasu sesji
   const totalSets = activeWorkout.flattenedSets.length;
   const totalLiftTime = activeWorkout.flattenedSets.reduce((sum, s) => sum + s.liftDuration, 0);
   const totalRestBudget = Math.max(totalSets * 40, activeWorkout.mainTimeRemaining - totalLiftTime);
   const totalScoreSum = activeWorkout.flattenedSets.reduce((sum, s) => sum + s.setWeightScore, 0);
-
   const restPerUnit = totalScoreSum > 0 ? (totalRestBudget / totalScoreSum) : 60;
 
   activeWorkout.flattenedSets.forEach(s => {
@@ -987,9 +1175,11 @@ function startWorkout() {
 
   activeWorkout.currentSetIndex = 0;
   activeWorkout.startTime = new Date();
+  activeWorkout.phase = 'training';
   showStep(3);
   renderHUD();
   startTimer();
+  requestWakeLock();
 }
 
 // --- KALKULACJA TONAŻU ROZDZIELONEGO NA BOJE ---
@@ -1023,7 +1213,148 @@ function calculateCurrentTonnage() {
   };
 }
 
-function renderHUD() {
+function fmtClock(sec) {
+  const s = Math.max(0, Math.ceil(sec));
+  return `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
+}
+
+function updateTimersDisplay() {
+  const mainEl = document.getElementById('hud-total-timer');
+  if (activeWorkout.mainTimeRemaining <= 0 && activeWorkout.overtime > 0) {
+    mainEl.textContent = '+' + fmtClock(activeWorkout.overtime);
+    mainEl.style.color = 'var(--danger)';
+  } else {
+    mainEl.textContent = fmtClock(activeWorkout.mainTimeRemaining);
+    mainEl.style.color = '';
+  }
+  document.getElementById('hud-timer').textContent = fmtClock(activeWorkout.restRemaining);
+}
+
+function resetPauseUI() {
+  const btn = document.getElementById('btn-pause');
+  if (btn) btn.textContent = activeWorkout.isPaused ? "Wznów zegar" : "Pauza zegara";
+}
+
+// ========================================================
+// 🔒 WAKE LOCK (ekran nie gaśnie w trakcie treningu)
+// ========================================================
+let wakeLockSentinel = null;
+async function requestWakeLock() {
+  try {
+    if (!('wakeLock' in navigator) || wakeLockSentinel) return;
+    wakeLockSentinel = await navigator.wakeLock.request('screen');
+    wakeLockSentinel.addEventListener('release', () => { wakeLockSentinel = null; });
+  } catch (e) {
+    wakeLockSentinel = null; // brak wsparcia / odmowa — aplikacja działa dalej
+  }
+}
+function releaseWakeLock() {
+  if (wakeLockSentinel) {
+    wakeLockSentinel.release().catch(() => {});
+    wakeLockSentinel = null;
+  }
+}
+
+// ========================================================
+// 💾 ZAPIS I WZNAWIANIE PRZERWANEJ SESJI
+// ========================================================
+const SESSION_KEY = 'wl_active_session';
+
+function saveSession() {
+  if (activeWorkout.phase === 'idle' || !activeWorkout.flattenedSets.length) return;
+  lsSet(SESSION_KEY, {
+    v: 1,
+    phase: activeWorkout.phase,
+    savedAt: Date.now(),
+    profileId: appData.currentProfileId,
+    plan: activeWorkout.plan,
+    flattenedSets: activeWorkout.flattenedSets,
+    currentSetIndex: activeWorkout.currentSetIndex,
+    mainTimeMinutes: activeWorkout.mainTimeMinutes,
+    mainTimeRemaining: activeWorkout.mainTimeRemaining,
+    restRemaining: activeWorkout.restRemaining,
+    overtime: activeWorkout.overtime,
+    isPaused: activeWorkout.isPaused,
+    intensityMultiplier: activeWorkout.intensityMultiplier,
+    weightStep: activeWorkout.weightStep,
+    totalExercisesCount: activeWorkout.totalExercisesCount,
+    startTime: activeWorkout.startTime ? new Date(activeWorkout.startTime).toISOString() : null
+  });
+}
+
+function clearSession() { lsRemove(SESSION_KEY); }
+
+function readValidSession() {
+  const snap = lsGetJSON(SESSION_KEY, null);
+  if (!snap || snap.v !== 1 || !Array.isArray(snap.flattenedSets) || snap.flattenedSets.length === 0) return null;
+  if (!Number.isInteger(snap.currentSetIndex) || snap.currentSetIndex < 0 || snap.currentSetIndex >= snap.flattenedSets.length) return null;
+  if (!appData.profiles.some(p => p.id === snap.profileId)) return null;
+  return snap;
+}
+
+function checkResumeSession() {
+  const banner = document.getElementById('resume-banner');
+  if (!banner) return;
+  const snap = readValidSession();
+  if (!snap) { banner.classList.add('hidden'); return; }
+  const when = new Date(snap.savedAt);
+  const hh = pad(when.getHours()), mm = pad(when.getMinutes());
+  const where = snap.phase === 'cooldown'
+    ? 'trening ukończony, czeka na zapis'
+    : `seria ${snap.currentSetIndex + 1} z ${snap.flattenedSets.length}`;
+  document.getElementById('resume-banner-text').textContent =
+    `⏸ Wykryto nieukończony trening (${where}, ostatni zapis ${hh}:${mm}).`;
+  banner.classList.remove('hidden');
+}
+
+function resumeSession() {
+  const snap = readValidSession();
+  if (!snap) { checkResumeSession(); return; }
+  unlockAudioContext();
+
+  appData.currentProfileId = snap.profileId;
+  lsSet('wl_cur_profile', snap.profileId);
+  initProfiles();
+
+  const elapsed = snap.isPaused ? 0 : Math.max(0, (Date.now() - snap.savedAt) / 1000);
+  activeWorkout.plan = Array.isArray(snap.plan) ? snap.plan : [];
+  activeWorkout.flattenedSets = snap.flattenedSets;
+  activeWorkout.currentSetIndex = snap.currentSetIndex;
+  activeWorkout.mainTimeMinutes = snap.mainTimeMinutes;
+  const mainLeft = snap.mainTimeRemaining - elapsed;
+  activeWorkout.mainTimeRemaining = Math.max(0, mainLeft);
+  activeWorkout.overtime = (snap.overtime || 0) + (mainLeft < 0 ? -mainLeft : 0);
+  activeWorkout.isPaused = !!snap.isPaused;
+  activeWorkout.intensityMultiplier = snap.intensityMultiplier;
+  activeWorkout.weightStep = snap.weightStep;
+  activeWorkout.totalExercisesCount = snap.totalExercisesCount;
+  activeWorkout.startTime = snap.startTime ? new Date(snap.startTime) : new Date();
+  activeWorkout.phase = snap.phase;
+  activeWorkout.restRemaining = Math.max(5, snap.restRemaining - elapsed);
+  resetPauseUI();
+  requestWakeLock();
+
+  if (snap.phase === 'cooldown') {
+    showStep(4);
+    startCooldown();
+  } else {
+    showStep(3);
+    renderHUD(true);
+    startTimer();
+  }
+}
+
+function discardSession() {
+  if (confirm('Odrzucić nieukończony trening? Tej operacji nie można cofnąć.')) {
+    clearSession();
+    checkResumeSession();
+  }
+}
+
+// ========================================================
+// 🖥️ HUD
+// ========================================================
+function renderHUD(keepRest = false) {
   const profile = appData.profiles.find(x => x.id === appData.currentProfileId);
   const current = activeWorkout.flattenedSets[activeWorkout.currentSetIndex];
   const next = activeWorkout.flattenedSets[activeWorkout.currentSetIndex + 1];
@@ -1035,8 +1366,8 @@ function renderHUD() {
   document.getElementById('hud-exercise-reps').textContent = current.reps;
 
   document.getElementById('hud-weight').textContent = current.targetKg.toFixed(1);
-  document.getElementById('hud-pct-val').textContent = current.percent <= 30 && current.targetKg <= (profile.barWeight + 5) 
-    ? `ROZGRZEWKA` 
+  document.getElementById('hud-pct-val').textContent = current.percent <= 30 && current.targetKg <= (profile.barWeight + 5)
+    ? `ROZGRZEWKA`
     : `${current.percent}% 1RM`;
 
   document.getElementById('hud-ex-set').textContent = `${current.exerciseIndex} / ${current.setNum}`;
@@ -1053,8 +1384,8 @@ function renderHUD() {
     let changeText = "Ten sam ciężar";
     if (diff > 0) changeText = `Dołóż po ${(diff / 2).toFixed(2).replace('.00','')} kg na stronę`;
     if (diff < 0) changeText = `Zdejmij po ${(Math.abs(diff) / 2).toFixed(2).replace('.00','')} kg ze strony`;
-    document.getElementById('hud-next-preview').innerHTML = `<strong>👉 Następna:</strong> ${next.name} (${next.reps} powt.) — <strong>${next.targetKg.toFixed(1)} kg</strong> (${changeText})`;
-    
+    document.getElementById('hud-next-preview').innerHTML = `<strong>👉 Następna:</strong> ${escapeHtml(next.name)} (${escapeHtml(next.reps)} powt.) — <strong>${next.targetKg.toFixed(1)} kg</strong> (${changeText})`;
+
     document.querySelector('.btn-next').innerHTML = "NASTĘPNA SERIA &#187;";
   } else {
     document.getElementById('hud-next-preview').innerHTML = "<strong>👉 Ostatnia seria części głównej!</strong> Zaraz po niej startuje Cool Down.";
@@ -1062,39 +1393,60 @@ function renderHUD() {
   }
 
   document.getElementById('btn-prev').disabled = (activeWorkout.currentSetIndex === 0);
-  activeWorkout.restRemaining = current.restSeconds;
+  if (!keepRest) activeWorkout.restRemaining = current.restSeconds;
+  updateTimersDisplay();
+  saveSession();
 }
 
+// ========================================================
+// ⏱️ TIMER OPARTY NA ZNACZNIKACH CZASU (odporny na throttling w tle)
+// ========================================================
 function startTimer() {
   clearInterval(activeWorkout.intervalId);
-  activeWorkout.intervalId = setInterval(() => {
-    if (activeWorkout.isPaused) return;
+  activeWorkout.lastTick = Date.now();
+  activeWorkout.lastSave = Date.now();
+  activeWorkout.intervalId = setInterval(timerTick, 250);
+}
 
-    if (activeWorkout.mainTimeRemaining > 0) activeWorkout.mainTimeRemaining--;
-    if (activeWorkout.restRemaining > 0) {
-      activeWorkout.restRemaining--;
-      if (activeWorkout.restRemaining <= 3 && activeWorkout.restRemaining > 0) playBeep(440, 0.1);
-      
-      if (activeWorkout.restRemaining === 0) {
-        playBeep(880, 0.25);
-        setTimeout(() => playBeep(880, 0.25), 300);
-        setTimeout(() => playBeep(880, 0.4), 600);
-        completeSet(false);
-        return;
-      }
-    }
+function timerTick() {
+  if (activeWorkout.phase !== 'training') return;
+  const now = Date.now();
+  const delta = Math.max(0, (now - activeWorkout.lastTick) / 1000);
+  activeWorkout.lastTick = now;
 
-    const mMain = Math.floor(activeWorkout.mainTimeRemaining / 60);
-    const sMain = activeWorkout.mainTimeRemaining % 60;
-    document.getElementById('hud-total-timer').textContent = `${pad(mMain)}:${pad(sMain)}`;
+  if (activeWorkout.isPaused) { updateTimersDisplay(); return; }
 
-    const mRest = Math.floor(activeWorkout.restRemaining / 60);
-    const sRest = activeWorkout.restRemaining % 60;
-    document.getElementById('hud-timer').textContent = `${pad(mRest)}:${pad(sRest)}`;
-  }, 1000);
+  // budżet czasu sesji; nadwyżka ponad 00:00 liczy się jako przekroczenie (+MM:SS)
+  const mainLeft = activeWorkout.mainTimeRemaining - delta;
+  if (mainLeft >= 0) {
+    activeWorkout.mainTimeRemaining = mainLeft;
+  } else {
+    activeWorkout.mainTimeRemaining = 0;
+    activeWorkout.overtime += -mainLeft;
+  }
+
+  const prevSec = Math.ceil(activeWorkout.restRemaining);
+  activeWorkout.restRemaining -= delta;
+  const sec = Math.ceil(activeWorkout.restRemaining);
+  if (sec !== prevSec && sec <= 3 && sec > 0) playBeep(440, 0.1);
+
+  if (activeWorkout.restRemaining <= 0) {
+    playBeep(880, 0.25);
+    setTimeout(() => playBeep(880, 0.25), 300);
+    setTimeout(() => playBeep(880, 0.4), 600);
+    completeSet(false);
+    return;
+  }
+
+  updateTimersDisplay();
+  if (now - activeWorkout.lastSave >= 5000) {
+    activeWorkout.lastSave = now;
+    saveSession();
+  }
 }
 
 function completeSet(manualClick = true) {
+  if (activeWorkout.phase !== 'training') return;
   if (manualClick) playBeep(700, 0.1);
   activeWorkout.flattenedSets[activeWorkout.currentSetIndex].completed = true;
 
@@ -1103,12 +1455,15 @@ function completeSet(manualClick = true) {
     renderHUD();
   } else {
     clearInterval(activeWorkout.intervalId);
+    activeWorkout.phase = 'cooldown';
+    saveSession();
     showStep(4);
     startCooldown();
   }
 }
 
 function prevSet() {
+  if (activeWorkout.phase !== 'training') return;
   if (activeWorkout.currentSetIndex > 0) {
     playBeep(400, 0.1);
     activeWorkout.flattenedSets[activeWorkout.currentSetIndex].completed = false;
@@ -1120,15 +1475,31 @@ function prevSet() {
 
 function togglePauseTimer() {
   activeWorkout.isPaused = !activeWorkout.isPaused;
-  document.getElementById('btn-pause').textContent = activeWorkout.isPaused ? "Wznów zegar" : "Pauza zegara";
+  activeWorkout.lastTick = Date.now();
+  resetPauseUI();
+  saveSession();
 }
 
 function abortWorkout() {
   if (confirm("Czy na pewno chcesz przerwać bieżący trening?")) {
     clearInterval(activeWorkout.intervalId);
+    activeWorkout.phase = 'idle';
+    activeWorkout.isPaused = false;
+    resetPauseUI();
+    releaseWakeLock();
+    clearSession();
     showStep(1);
   }
 }
+
+// Po powrocie do aplikacji: odśwież blokadę ekranu, dźwięk i przelicz czas
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { saveSession(); return; }
+  if (activeWorkout.phase !== 'idle') requestWakeLock();
+  if (audioCtx && audioCtx.state !== 'running') { try { audioCtx.resume(); } catch (e) {} }
+  if (activeWorkout.phase === 'training') timerTick();
+});
+window.addEventListener('pagehide', saveSession);
 
 // --- KROK 4: COOL DOWN I ZAPIS ---
 function startCooldown() {
@@ -1192,16 +1563,26 @@ function startCooldown() {
 function finishFullWorkout() {
   clearInterval(cooldownInterval);
   const currentTonnageObj = calculateCurrentTonnage();
+  const profile = appData.profiles.find(x => x.id === appData.currentProfileId);
   const workoutRecord = {
     date: new Date().toISOString(),
-    profileName: appData.profiles.find(x => x.id === appData.currentProfileId).name,
+    profileId: appData.currentProfileId,
+    profileName: profile ? profile.name : '—',
     totalSets: activeWorkout.flattenedSets.length,
     tonnage: currentTonnageObj,
     plan: activeWorkout.plan,
+    // faktyczne ciężary i serie (do późniejszej analizy)
+    sets: activeWorkout.flattenedSets.map(s => ({
+      name: s.name, base: s.base, kg: s.targetKg, reps: s.reps, repsNumeric: s.repsNumeric,
+      percent: s.percent, completed: s.completed
+    })),
     completed: true
   };
   appData.history.unshift(workoutRecord);
-  localStorage.setItem('wl_history', JSON.stringify(appData.history));
+  lsSet('wl_history', appData.history);
+  activeWorkout.phase = 'idle';
+  clearSession();
+  releaseWakeLock();
   alert(`Trening zapisany! Całkowity zaliczony tonaż: ${currentTonnageObj.total.toLocaleString('pl-PL')} kg.`);
   showStep(1);
 }
@@ -1228,7 +1609,7 @@ function showHistory() {
       const div = document.createElement('div');
       div.className = 'history-item';
       div.innerHTML = `<strong>${d.toLocaleDateString()} ${d.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</strong><br>
-        Profil: <em>${h.profileName}</em> • Serie: <strong>${h.totalSets}</strong> • Tonaż łączny: <strong>${totalTon.toLocaleString('pl-PL')} kg</strong>
+        Profil: <em>${escapeHtml(h.profileName ?? "—")}</em> • Serie: <strong>${h.totalSets}</strong> • Tonaż łączny: <strong>${totalTon.toLocaleString('pl-PL')} kg</strong>
         ${breakdownHtml}`;
       list.appendChild(div);
     });
@@ -1237,6 +1618,7 @@ function showHistory() {
 }
 
 function showStep(step) {
+  if (step === 1) checkResumeSession();
   ['step-1', 'step-2', 'step-3', 'step-4', 'modal-history'].forEach(id => {
     document.getElementById(id).classList.add('hidden');
   });
@@ -1307,6 +1689,7 @@ function pad(n) { return n < 10 ? '0' + n : n; }
 
 // Inicjalizacja
 initProfiles();
+checkResumeSession();
 </script>
 </body>
 </html>
