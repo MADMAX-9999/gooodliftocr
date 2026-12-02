@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>GOOOD Lift OCR v1.15</title>
+  <title>GOOOD Lift OCR v1.16</title>
 
   <!-- PWA & Mobile Web App Meta Tags -->
   <link rel="manifest" href="manifest.json">
@@ -11,6 +11,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="GOOOD Lift">
   <meta name="theme-color" content="#090d16">
+
+  <!-- Tesseract.js dla lokalnego OCR ze zdjęć tablicy -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 
   <style>
     :root {
@@ -43,6 +46,8 @@
     .btn-danger-sm:hover { background: var(--danger); color: #fff; }
     .btn-rm { background: #1e293b; color: var(--accent); border: 1px solid var(--accent); }
     .btn-rm:hover { background: var(--accent); color: #090d16; }
+    .btn-ocr { background: #1e293b; color: #38bdf8; border: 1px dashed var(--accent); width: 100%; }
+    .btn-ocr:hover { background: #0f172a; }
     .row { display: flex; gap: 8px; }
     .row > * { flex: 1; }
     .hidden { display: none !important; }
@@ -64,12 +69,12 @@
     .hud-exercise-name { font-size: 1.45rem; font-weight: 900; color: #fff; text-transform: uppercase; letter-spacing: 0.5px; }
     .hud-exercise-reps { font-size: 2.4rem; font-weight: 900; color: var(--accent); margin-top: 4px; letter-spacing: 1.5px; }
 
-    /* 3 KAFLE METRYCZNE */
+    /* 2 KAFLE METRYCZNE */
     .hud-metrics-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
     .metric-val-xl { font-size: clamp(2.6rem, 13vw, 3.6rem); letter-spacing: 0.5px; }
     .tonnage-strip { display: flex; justify-content: space-between; align-items: center; background: #0b1120; border: 1px solid var(--border); border-radius: 12px; padding: 10px 16px; margin-bottom: 4px; }
     .tonnage-val { font-size: 2rem; font-weight: 900; color: #fff; }
-    .metric-card { background: #0b1120; border: 2px solid var(--border); border-radius: 12px; padding: 12px 4px; text-align: center; display: flex; flex-direction: column; justify-content: center; }
+    .metric-card { background: #0b1120; border: 2px solid var(--border); border-radius: 12px; padding: 12px 6px; text-align: center; display: flex; flex-direction: column; justify-content: center; }
     .metric-card.highlight { border-color: var(--accent); }
     .metric-card.center-focus { border-color: #38bdf8; background: #0d1629; }
     .metric-label { font-size: 0.72rem; font-weight: 800; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 2px; }
@@ -77,21 +82,40 @@
     .metric-sub { font-size: 0.8rem; color: var(--text-muted); margin-top: 4px; font-weight: 700; }
     .metric-sub-highlight { color: var(--accent); font-weight: 800; font-size: 0.95rem; }
 
-    .hud-plates { text-align: center; font-size: 1.1rem; color: #38bdf8; background: #0b1120; padding: 12px; border-radius: 10px; border: 1px solid var(--border); font-weight: 600; }
-    .next-preview { background: #1a2234; padding: 12px; border-radius: 10px; font-size: 0.95rem; border-left: 5px solid var(--warning); margin: 10px 0; line-height: 1.4; }
+    /* KOREKTA CIĘŻARU W LOCIE */
+    .weight-adjust-row { display: flex; justify-content: center; align-items: center; gap: 10px; margin-top: 6px; }
+    .btn-weight-adj { padding: 4px 12px; font-size: 0.9rem; border-radius: 6px; background: #1e293b; color: var(--accent); border: 1px solid var(--border); font-weight: 800; }
+    .btn-weight-adj:hover { background: var(--accent); color: #090d16; }
+
+    /* KOLOROWE TALERZE IWF */
+    .hud-plates { text-align: center; font-size: 1.05rem; color: #f8fafc; background: #0b1120; padding: 12px; border-radius: 10px; border: 1px solid var(--border); font-weight: 600; line-height: 1.6; }
+    .plate-pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 8px; }
+    .plate-badge { display: inline-flex; align-items: center; justify-content: center; padding: 4px 10px; border-radius: 6px; font-weight: 900; font-size: 0.95rem; min-width: 42px; box-shadow: 0 2px 4px rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.2); }
+    .plate-25 { background: #dc2626; color: #fff; }
+    .plate-20 { background: #2563eb; color: #fff; }
+    .plate-15 { background: #eab308; color: #090d16; }
+    .plate-10 { background: #16a34a; color: #fff; }
+    .plate-5  { background: #f8fafc; color: #090d16; }
+    .plate-2-5 { background: #991b1b; color: #fecaca; }
+    .plate-1-25 { background: #64748b; color: #fff; }
+    .plate-0-5 { background: #334155; color: #cbd5e1; }
+
+    .next-preview { background: #1a2234; padding: 12px; border-radius: 10px; font-size: 0.95rem; border-left: 5px solid var(--warning); margin: 10px 0; line-height: 1.5; }
+    .plate-swap-box { margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(255,255,255,0.15); font-size: 0.88rem; }
+    .swap-remove { color: #fca5a5; font-weight: 700; }
+    .swap-add { color: #86efac; font-weight: 700; }
     
     .timer-box { text-align: center; margin: 10px 0; padding: 12px; background: #070a12; border-radius: 12px; border: 2px solid var(--accent); }
     .timer-display { font-size: 3.4rem; font-weight: 900; letter-spacing: 2px; color: #fff; }
     .history-item { border-bottom: 1px solid var(--border); padding: 10px 0; font-size: 0.9rem; }
 
-    .controls-row { display: flex; gap: 8px; margin-top: 10px; }
-    .btn-prev { flex: 0 0 32%; background: #334155; color: #f8fafc; font-size: 1rem; }
+    /* PRZYCISKI NAWIGACJI SERII (BEZ PRZYCISKU SPALONE) */
+    .controls-row { display: flex; gap: 10px; margin-top: 10px; }
+    .btn-prev { flex: 0 0 34%; background: #334155; color: #f8fafc; font-size: 1rem; }
     .btn-prev:disabled { opacity: 0.4; cursor: not-allowed; }
     .btn-next { flex: 1; background: var(--success); color: #090d16; font-size: 1.15rem; }
-    .btn-fail { flex: 0 0 26%; background: #7f1d1d; color: #fecaca; font-size: 0.82rem; padding: 14px 4px; white-space: nowrap; }
-    .btn-fail:hover { background: var(--danger); color: #fff; }
 
-    /* v1.15: CEL 15 MIESIĘCY */
+    /* CEL 15 MIESIĘCY */
     .goal-box { background: #0b1120; border: 1px solid var(--success); border-radius: 10px; padding: 12px; margin-top: 12px; }
     .goal-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 0.8rem; font-weight: 800; color: var(--success); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; }
     .goal-head span { color: var(--text-muted); font-weight: 700; text-transform: none; letter-spacing: 0; }
@@ -103,7 +127,7 @@
     .goal-bar > div.done { background: var(--success); }
     .goal-note { font-size: 0.8rem; color: var(--text-muted); margin-top: 8px; line-height: 1.4; }
 
-    /* v1.15: PODGLĄD RAMPY W KROKU 2 */
+    /* PODGLĄD RAMPY W KROKU 2 */
     .ramp-preview { font-size: 0.82rem; color: var(--accent); background: #0d1629; border-radius: 8px; padding: 8px; margin-top: 10px; line-height: 1.4; font-family: monospace; }
     .plan-summary { background: #1a2234; border-left: 5px solid var(--accent); border-radius: 10px; padding: 12px; font-size: 0.9rem; line-height: 1.5; margin-bottom: 12px; }
     .btn-small { padding: 8px 10px; font-size: 0.85rem; border-radius: 8px; }
@@ -112,12 +136,14 @@
     .pr-box { background: #052e16; border: 1px solid var(--success); border-radius: 10px; padding: 12px; margin: 12px 0; text-align: center; }
     .history-actions { display: flex; gap: 6px; margin-top: 6px; }
     .history-detail { font-size: 0.78rem; color: var(--text-muted); margin-top: 3px; line-height: 1.4; }
+    .chart-box { background: #0b1120; border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-top: 12px; }
+    .chart-title { font-size: 0.78rem; font-weight: 800; color: var(--text-muted); text-transform: uppercase; margin-bottom: 8px; }
   </style>
 </head>
 <body>
 
 <div class="container">
-  <h1>🏋️‍♂️ GOOOD Lift OCR <span class="version-tag">v1.15</span></h1>
+  <h1>🏋️‍♂️ GOOOD Lift OCR <span class="version-tag">v1.16</span></h1>
 
   <!-- KROK 1: PROFIL I PARAMETRY -->
   <div id="step-1" class="card">
@@ -202,7 +228,7 @@
       </div>
     </div>
 
-    <!-- v1.15: CEL 15 MIESIĘCY -->
+    <!-- CEL 15 MIESIĘCY -->
     <div class="goal-box" id="goal-box">
       <div class="goal-head">🎯 Cel 15 miesięcy <span id="goal-days">ustaw datę celu</span></div>
       <div class="goal-line">
@@ -280,8 +306,14 @@
       </div>
     </div>
 
-    <label>Wklej tekst planu treningowego</label>
-    <textarea id="board-text" rows="8" oninput="saveSessionPrefs()" placeholder="Np. 1/ CIĄG + ZAKŁADANIE + OHS&#10;20-30 / 3+3+3 powtórzenia, 3 serie" style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--border); background: #0b1120; color: var(--text); font-size: 0.9rem; resize: vertical; font-family: monospace;"></textarea>
+    <div style="margin-top: 10px;">
+      <button class="btn-ocr" id="btn-ocr-trigger" onclick="document.getElementById('ocr-file-input').click()">📷 Skanuj plan ze zdjęcia tablicy (OCR)</button>
+      <input type="file" id="ocr-file-input" accept="image/*" capture="environment" class="hidden" onchange="handleOCRImage(event)">
+      <div id="ocr-status" style="font-size: 0.8rem; color: var(--accent); margin-top: 4px; text-align: center;" class="hidden"></div>
+    </div>
+
+    <label>Wklej tekst planu treningowego (lub edytuj wynik OCR)</label>
+    <textarea id="board-text" rows="8" oninput="saveSessionPrefs()" placeholder="Np. 1/ CIĄG + ZAKŁADANIE + OHS&#10;20-30 / 3+3+3 powtórzenia, 3 serie&#10;2/ ZWIS NA DRĄŻKU&#10;0 / 3x30" style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--border); background: #0b1120; color: var(--text); font-size: 0.9rem; resize: vertical; font-family: monospace;"></textarea>
 
     <div class="row" style="margin-top: 8px;">
       <button class="btn-primary" style="margin-top:0;" id="btn-scan" onclick="processText()">Przeanalizuj tekst & Parsuj</button>
@@ -294,7 +326,7 @@
       <input type="file" id="import-file" accept="application/json,.json" class="hidden" onchange="importBackup(event)">
     </div>
     <div class="row" style="margin-top: 8px;">
-      <button class="btn-secondary" onclick="showHistory()">📜 Historia Treningów</button>
+      <button class="btn-secondary" onclick="showHistory()">📜 Historia Treningów & Wykresy</button>
     </div>
 
     <!-- GUZIKI TRENINGÓW DO USTALANIA 1RM (30 MIN) -->
@@ -304,11 +336,11 @@
     </div>
   </div>
 
-  <!-- KROK 2: WERYFIKACJA I EDYCJA -->
+  <!-- KROK 2: WERYFIKJA I EDYCJA -->
   <div id="step-2" class="card hidden">
     <h2>2. Weryfikacja planu i rampy</h2>
     <p style="color: var(--text-muted); font-size: 0.85rem; margin-bottom: 12px;">
-      Zakresy % zostaną automatycznie rozłożone liniowo z serii na serię, przeskalowane wybranym poziomem intensywności oraz wymuszą progresję o wybrany krok wagowy (z wyłączeniem pustego gryfu).
+      Zakresy % zostaną rozłożone liniowo z serii na serię, przeskalowane wybranym poziomem intensywności oraz wymuszą progresję o wybrany krok wagowy (z wyłączeniem pustego gryfu). Wartość 0% oznacza akcesorium / ciężar własny.
     </p>
     
     <div class="plan-summary" id="plan-summary"></div>
@@ -342,12 +374,17 @@
       <div class="hud-exercise-reps" id="hud-exercise-reps">3 + 3 + 3</div>
     </div>
 
-    <!-- v1.15: 2 KAFLE (PION): CIĘŻAR | ĆWICZENIE / SERIA -->
+    <!-- 2 KAFLE (PION): CIĘŻAR (Z KOREKTĄ W LOCIE) | ĆWICZENIE / SERIA -->
     <div class="hud-metrics-grid">
       <div class="metric-card highlight">
         <div class="metric-label">Ciężar (kg)</div>
         <div class="metric-val metric-val-xl" id="hud-weight">25.0</div>
         <div class="metric-sub-highlight" id="hud-pct-val">25% 1RM</div>
+        <div class="weight-adjust-row" id="hud-weight-adj-row">
+          <button class="btn-weight-adj" onclick="adjustCurrentWeight(-1)" title="Zmniejsz ciężar o 1 skok">−</button>
+          <span style="font-size: 0.72rem; color: var(--text-muted); font-weight: 700;">korekta</span>
+          <button class="btn-weight-adj" onclick="adjustCurrentWeight(1)" title="Zwiększ ciężar o 1 skok">+</button>
+        </div>
       </div>
       <div class="metric-card center-focus">
         <div class="metric-label">Ćwiczenie / Seria</div>
@@ -357,10 +394,10 @@
       </div>
     </div>
 
-    <!-- Talerze na gryf -->
-    <div class="hud-plates" id="hud-plates">Gryf 20 kg + po 2.5 kg na stronę [2.5]</div>
+    <!-- Kolorowe talerze IWF na gryf -->
+    <div class="hud-plates" id="hud-plates">Gryf 20 kg + po 2.5 kg na stronę</div>
 
-    <!-- Podgląd następnego podejścia -->
+    <!-- Podgląd następnego podejścia + instrukcja wymiany krążków -->
     <div class="next-preview" id="hud-next-preview">
       👉 Następna seria: 30.0 kg (Dołóż po 2.5 kg na stronę)
     </div>
@@ -375,7 +412,7 @@
       </div>
     </div>
 
-    <!-- v1.15: SUMA KG POD ODLICZANIEM -->
+    <!-- SUMA KG POD ODLICZANIEM -->
     <div class="tonnage-strip">
       <div>
         <div class="metric-label" style="text-align:left;">Suma kg</div>
@@ -384,10 +421,9 @@
       <div class="tonnage-val" id="hud-tonnage">0</div>
     </div>
 
-    <!-- PRZYCISKI: COFNIJ << | NASTĘPNA SERIA >> -->
+    <!-- PRZYCISKI: COFNIJ << | NASTĘPNA SERIA >> (usunięto 'spalone') -->
     <div class="controls-row">
       <button class="btn-prev" id="btn-prev" onclick="prevSet()">&#171; COFNIJ</button>
-      <button class="btn-fail" onclick="completeSet(true, true)" title="Podejście nieudane — nie wlicza się do tonażu">✗ SPALONE</button>
       <button class="btn-next" onclick="completeSet(true)">NASTĘPNA SERIA &#187;</button>
     </div>
 
@@ -402,7 +438,7 @@
     <h2 style="color: var(--success); text-align: center; font-size: 1.5rem;">🎉 Świetna robota!</h2>
     <p style="text-align: center; margin: 8px 0;" id="cooldown-summary">Główna część treningu zakończona w zadanym czasie!</p>
 
-    <!-- TONNAŻ ROZDZIELONY NA BOJE I RANKING -->
+    <!-- TONAŻ ROZDZIELONY NA BOJE I RANKING -->
     <div style="background: #0b1120; border: 1px solid var(--accent); border-radius: 10px; padding: 16px; margin: 12px 0; text-align: center;">
       <div style="font-size: 0.8rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Całkowity zaliczony tonaż</div>
       <div id="cooldown-tonnage-val" style="font-size: 2.4rem; font-weight: 900; color: var(--accent); margin: 4px 0; letter-spacing: 1px;">0 kg</div>
@@ -440,7 +476,7 @@
       </div>
     </div>
     
-    <!-- v1.15: NOWE REKORDY -->
+    <!-- NOWE REKORDY -->
     <div id="cd-pr-box" class="pr-box hidden"></div>
 
     <div class="timer-box" style="border-color: var(--success); margin: 16px 0;">
@@ -459,12 +495,18 @@
     <button class="btn-primary" style="background: var(--success); color:#090d16;" onclick="finishFullWorkout()">Zapisz do bazy i Zakończ</button>
   </div>
 
-  <!-- HISTORIA TRENINGÓW -->
+  <!-- HISTORIA TRENINGÓW & WYKRESY -->
   <div id="modal-history" class="card hidden">
- <h2>📜 Historia Treningów</h2>
+    <h2>📜 Historia Treningów</h2>
     <label style="display:flex; align-items:center; gap:8px; margin-top:8px;">
       <input type="checkbox" id="history-all-profiles" style="width:auto;" onchange="showHistory()"> Pokaż wszystkie profile
     </label>
+    
+    <div id="history-chart-container" class="chart-box hidden">
+      <div class="chart-title">📈 Trend tonażu (ostatnie sesje)</div>
+      <div id="history-svg-chart"></div>
+    </div>
+
     <div id="history-list" style="margin: 16px 0; max-height: 320px; overflow-y: auto;"></div>
     <button class="btn-secondary" onclick="showStep(1)">Wróć do menu</button>
   </div>
@@ -472,9 +514,16 @@
 </div>
 
 <script>
+// ========================================================
+// ⚙️ REJESTRACJA SERVICE WORKERA (OFFLINE PWA)
+// ========================================================
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  });
+}
+
 // --- STAN APLIKACJI I BAZA LOKALNA ---
-// Bezpieczny dostęp do localStorage: uszkodzony wpis nie wywala aplikacji
-// (surowa treść jest odkładana pod kluczem "<klucz>__corrupt").
 function lsGetString(key) {
   try { return localStorage.getItem(key); } catch (e) { return null; }
 }
@@ -498,7 +547,7 @@ function lsSet(key, value) {
     console.warn('Błąd zapisu localStorage:', key, e);
     if (!lsWarned) {
       lsWarned = true;
-      alert('Nie udało się zapisać danych w pamięci przeglądarki (pamięć pełna lub zablokowana). Zrób kopię (Eksportuj Profil).');
+      alert('Nie udało się zapisać danych w pamięci przeglądarki (pamięć pełna lub zablokowana). Zrób kopię zapasową.');
     }
     return false;
   }
@@ -546,14 +595,64 @@ let activeWorkout = {
   overtime: 0,
   lastTick: 0,
   lastSave: 0,
-  phase: 'idle',   // idle | training | cooldown
+  phase: 'idle',
   mainLift: 'snatch',
   trainingEndedAt: null,
-  cooldownEndsAt: null
+  cooldownEndsAt: null,
+  lastCompleteClick: 0
 };
 
 let cooldownInterval = null;
 const COOLDOWN_SECONDS = 15 * 60;
+
+// ========================================================
+// 📷 SKANER OCR (TESSERACT.JS LOKALNIE W PRZEGLĄDARCE)
+// ========================================================
+async function handleOCRImage(ev) {
+  const file = ev.target.files && ev.target.files[0];
+  ev.target.value = '';
+  if (!file) return;
+
+  const statusEl = document.getElementById('ocr-status');
+  const btnEl = document.getElementById('btn-ocr-trigger');
+  statusEl.classList.remove('hidden');
+  btnEl.disabled = true;
+
+  if (typeof Tesseract === 'undefined') {
+    statusEl.textContent = '⚠ Brak biblioteki OCR (wymagane pierwsze załadowanie online). Wklej tekst ręcznie.';
+    btnEl.disabled = false;
+    return;
+  }
+
+  try {
+    statusEl.textContent = '⏳ Analizuję zdjęcie tablicy (OCR)...';
+    const worker = await Tesseract.createWorker('pol+eng', 1, {
+      logger: m => {
+        if (m.status === 'recognizing text') {
+          statusEl.textContent = `⏳ Odczyt tekstu: ${Math.round(m.progress * 100)}%`;
+        }
+      }
+    });
+    const { data: { text } } = await worker.recognize(file);
+    await worker.terminate();
+
+    const cleaned = text
+      .split('\n')
+      .map(l => l.trim())
+      .filter(l => l.length > 0)
+      .join('\n');
+
+    const ta = document.getElementById('board-text');
+    ta.value = cleaned;
+    saveSessionPrefs();
+    statusEl.textContent = '✓ Odczytano tekst ze zdjęcia! Zweryfikuj poniżej i kliknij „Przeanalizuj tekst”.';
+  } catch (err) {
+    console.error('OCR Error:', err);
+    statusEl.textContent = '⚠ Nie udało się odczytać zdjęcia. Spróbuj zrobić wyraźniejsze ujęcie lub wklej tekst.';
+  } finally {
+    btnEl.disabled = false;
+  }
+}
 
 // ========================================================
 // 🔊 AKUSTYKA POMOSTU (ZOPTYMALIZOWANA POD iOS / SAFARI)
@@ -593,14 +692,10 @@ function playBeep(freq = 600, duration = 0.15) {
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
-    
-    if (ctx.state === 'suspended') {
-      ctx.resume();
-    }
+    if (ctx.state === 'suspended') ctx.resume();
 
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    
     osc.type = 'sine';
     osc.frequency.setValueAtTime(freq, ctx.currentTime);
 
@@ -610,7 +705,6 @@ function playBeep(freq = 600, duration = 0.15) {
 
     osc.connect(gain);
     gain.connect(ctx.destination);
-
     osc.start(ctx.currentTime);
     osc.stop(ctx.currentTime + duration);
   } catch (e) {
@@ -653,8 +747,6 @@ function loadSelectedProfile() {
   }
 }
 
-// Walidacja pól profilu: brak cichych wartości domyślnych — błędne pole jest podświetlone,
-// a poprzednia poprawna wartość zostaje w pamięci.
 const PROFILE_FIELDS = [
   { id: 'p-age', key: 'age', label: 'Wiek', min: 5, max: 100, int: true },
   { id: 'p-bodyweight', key: 'bodyweight', label: 'Waga ciała', min: 20, max: 300 },
@@ -692,7 +784,6 @@ function validateProfileInputs() {
   return PROFILE_FIELDS.filter(f => !readProfileField(f).ok).map(f => f.label);
 }
 
-// Zapisuje i weryfikuje profil; przy błędzie wraca do kroku 1 i blokuje dalsze akcje.
 function requireValidProfile() {
   saveCurrentProfileInputs();
   const bad = validateProfileInputs();
@@ -726,7 +817,6 @@ function updateTotalScore() {
   updateGoalPanel(snatch, jerk, bw);
 }
 
-// v1.15: panel celu 15 miesięcy
 function fmtKg(v) { return (Math.round(v * 10) / 10).toString().replace('.', ','); }
 function updateGoalPanel(snatch, jerk, bw) {
   const totalTarget = parseFloat(document.getElementById('p-goal-total').value) || 200;
@@ -756,7 +846,6 @@ function updateGoalPanel(snatch, jerk, bw) {
   document.getElementById('goal-note').innerHTML = note;
 }
 
-// v1.15: zapamiętywanie ustawień sesji i szkicu planu
 const PREFS_KEY = 'wl_session_prefs';
 function saveSessionPrefs() {
   lsSet(PREFS_KEY, {
@@ -817,17 +906,11 @@ function downloadJSON(obj, filename) {
 }
 function safeFileName(s) { return String(s).replace(/[^\w\-ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]+/g, '_').slice(0, 40) || 'profil'; }
 
-function exportProfile() {
-  const p = appData.profiles.find(x => x.id === appData.currentProfileId);
-  downloadJSON(p, `profil_${safeFileName(p.name)}.json`);
-}
-
-// v1.15: pełna kopia zapasowa (profile + historia) i import
 function exportBackup() {
   const d = new Date();
   const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   downloadJSON({
-    app: 'GOOOD Lift', version: '1.15', exportedAt: d.toISOString(),
+    app: 'GOOOD Lift', version: '1.16', exportedAt: d.toISOString(),
     currentProfileId: appData.currentProfileId,
     profiles: appData.profiles,
     history: appData.history
@@ -842,7 +925,6 @@ function importBackup(ev) {
   reader.onload = () => {
     let data;
     try { data = JSON.parse(reader.result); } catch (e) { alert('Plik nie jest poprawnym JSON-em.'); return; }
-    // stary eksport pojedynczego profilu (v1.14)
     if (data && !Array.isArray(data.profiles) && typeof data.id === 'string' && typeof data.name === 'string') {
       data = { profiles: [data], history: [] };
     }
@@ -871,14 +953,12 @@ function importBackup(ev) {
 }
 
 // ========================================================
-// 🧮 LOGIKA CZYSTA (bez DOM) — pokryta testami w test_logic.js
+// 🧮 LOGIKA CZYSTA (bez DOM)
 // ========================================================
-// <PURE-LOGIC-START>
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 }
 
-// Sumuje powtórzenia złożone, także z nawiasami: "3+3+(3+3)" = 12
 function parseRepsNumber(repsStr) {
   if (typeof repsStr === 'number') return repsStr;
   return String(repsStr).replace(/[()\s]/g, '').split('+')
@@ -886,7 +966,7 @@ function parseRepsNumber(repsStr) {
 }
 
 // ========================================================
-// 📖 SŁOWNIK TERMINOLOGII I SKRÓTÓW DWUBOJU
+// 📖 SŁOWNIK TERMINOLOGII I SKRÓTÓW DWUBOJU (ROZSZERZONY v1.16)
 // ========================================================
 const WL_LEXICON = {
   "rw": { full: "Rwanie", base: "snatch" },
@@ -908,6 +988,10 @@ const WL_LEXICON = {
   "siad przód": { full: "Przysiad przedni (Front Squat)", base: "clean" },
   "front squat": { full: "Przysiad przedni", base: "clean" },
   "fs": { full: "Przysiad przedni", base: "clean" },
+  "siad tył": { full: "Przysiad tylny (Back Squat)", base: "clean" },
+  "back squat": { full: "Przysiad tylny", base: "clean" },
+  "bs": { full: "Przysiad tylny", base: "clean" },
+  "przysiad": { full: "Przysiad ze sztangą", base: "clean" },
   "ciąg zr": { full: "Ciąg zarzutowy", base: "clean" },
   "ciąg zarzutowy": { full: "Ciąg zarzutowy", base: "clean" },
   "clean pull": { full: "Ciąg zarzutowy", base: "clean" },
@@ -943,8 +1027,6 @@ const WL_LEXICON = {
   "batmany": { full: "Wznosy ramion bokiem (hantle)" }
 };
 
-
-// Normalizacja: małe litery, bez polskich znaków diakrytycznych
 function normalizeText(s) {
   return String(s).toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 }
@@ -955,7 +1037,6 @@ const WL_LEXICON_COMPILED = Object.entries(WL_LEXICON).map(([key, val]) => {
   return { key: nk, val, re: new RegExp('(^|[^a-z0-9&])' + esc + '(?=$|[^a-z0-9&])') };
 });
 
-// Zwraca bój bazowy (wg PIERWSZEGO rozpoznanego tokenu w nazwie), opis oraz flagę matched.
 function analyzeExerciseTerminology(rawName, fallbackBase = "snatch") {
   const n = normalizeText(rawName);
   let hits = [];
@@ -963,7 +1044,6 @@ function analyzeExerciseTerminology(rawName, fallbackBase = "snatch") {
     const m = e.re.exec(n);
     if (m) hits.push({ pos: m.index + m[1].length, len: e.key.length, val: e.val });
   }
-  // usuń trafienia zawarte w dłuższych (np. "rw" w "ciąg rw", "siad" w "siad przód")
   hits = hits.filter(h => !hits.some(o => o !== h && o.len > h.len && o.pos <= h.pos && o.pos + o.len >= h.pos + h.len));
   hits.sort((a, b) => a.pos - b.pos || b.len - a.len);
   const firstBase = hits.find(h => h.val.base);
@@ -974,7 +1054,7 @@ function analyzeExerciseTerminology(rawName, fallbackBase = "snatch") {
   };
 }
 
-// --- PROGRESJA LINIOWA I KALKULACJE ---
+// --- PROGRESJA LINIOWA I KALKULACJE TALERZY IWF ---
 function generateProgressivePercentages(minPct, maxPct, setsCount) {
   if (setsCount <= 1) return [maxPct];
   const step = (maxPct - minPct) / (setsCount - 1);
@@ -991,28 +1071,69 @@ function roundToStep(val, barWeight = 20, step = 2.5) {
   return Math.max(rounded, barWeight);
 }
 
-function calculatePlates(totalWeight, barWeight = 20) {
-  if (totalWeight <= barWeight) return "Sam gryf bez obciążenia";
+// Zwraca tablicę talerzy na jedną stronę oraz resztę
+function getPlatesBreakdown(totalWeight, barWeight = 20) {
+  if (totalWeight <= barWeight) return { perSide: 0, plates: [], remainder: 0 };
   let perSide = (totalWeight - barWeight) / 2;
   let remaining = perSide;
   const availablePlates = [25, 20, 15, 10, 5, 2.5, 1.25, 0.5];
-  const platesUsed = [];
+  const plates = [];
 
   for (let plate of availablePlates) {
     while (remaining >= plate - 0.001) {
-      platesUsed.push(plate);
+      plates.push(plate);
       remaining -= plate;
       remaining = Math.round(remaining * 100) / 100;
     }
   }
-  const base = `Gryf ${barWeight} kg + po ${Number(perSide.toFixed(2))} kg na stronę [${platesUsed.join(' + ')}]`;
-  // v1.15: ostrzeżenie, gdy ciężaru nie da się złożyć z dostępnych talerzy
-  if (remaining > 0.001) return `${base} ⚠ brakuje ${remaining.toFixed(2).replace(/\.?0+$/, '')} kg/stronę`;
-  return base;
+  return { perSide: Number(perSide.toFixed(2)), plates, remainder: remaining };
+}
+
+function plateClass(p) {
+  return 'plate-' + String(p).replace('.', '-');
+}
+
+// Renderuje HTML kolorowych talerzy IWF na HUD
+function renderPlatesHTML(totalWeight, barWeight = 20, isBodyweight = false) {
+  if (isBodyweight || totalWeight <= 0) {
+    return `<span style="color: var(--text-muted);">Ćwiczenie akcesoryjne / ciężar własny (bez sztangi)</span>`;
+  }
+  if (totalWeight <= barWeight) {
+    return `Sam gryf <strong>${barWeight} kg</strong> bez obciążenia`;
+  }
+  const { perSide, plates, remainder } = getPlatesBreakdown(totalWeight, barWeight);
+  const pills = plates.map(p => `<span class="plate-badge ${plateClass(p)}">${p}</span>`).join('');
+  const warn = remainder > 0.001 ? `<div style="color:var(--warning); font-size:0.8rem; margin-top:4px;">⚠ brakuje ${remainder.toFixed(2).replace(/\.?0+$/, '')} kg/stronę</div>` : '';
+  return `<div>Gryf ${barWeight} kg + po <strong>${perSide} kg</strong> na stronę:</div>
+          <div class="plate-pills">${pills}</div>${warn}`;
+}
+
+// Oblicza dokładną instrukcję wymiany krążków między dwiema seriami (Zdejmij / Załóż)
+function computePlateSwap(curKg, nextKg, barWeight = 20) {
+  const curPlates = [...getPlatesBreakdown(curKg, barWeight).plates];
+  const nextPlates = [...getPlatesBreakdown(nextKg, barWeight).plates];
+
+  // Usuwamy wspólne krążki (multi-set diff)
+  const kept = [];
+  nextPlates.forEach(p => {
+    const idx = curPlates.indexOf(p);
+    if (idx !== -1) {
+      curPlates.splice(idx, 1);
+      kept.push(p);
+    }
+  });
+  // Pozostałe w curPlates trzeba zdjąć, a te w nextPlates (po odjęciu kept) założyć
+  const toAdd = [...getPlatesBreakdown(nextKg, barWeight).plates];
+  kept.forEach(p => {
+    const idx = toAdd.indexOf(p);
+    if (idx !== -1) toAdd.splice(idx, 1);
+  });
+
+  return { toRemove: curPlates, toAdd };
 }
 
 // ========================================================
-// 🎯 v1.15: CEL 15 MIESIĘCY (rwanie ≥ BW, podrzut ≥ 1.25×BW, dwubój > cel)
+// 🎯 CEL 15 MIESIĘCY
 // ========================================================
 function computeGoalProgress({ snatch, jerk, bodyweight, totalTarget = 200, goalDate = null, now = new Date() }) {
   const bw = Number.isFinite(bodyweight) && bodyweight > 0 ? bodyweight : 0;
@@ -1040,7 +1161,7 @@ function computeGoalProgress({ snatch, jerk, bodyweight, totalTarget = 200, goal
 }
 
 // ========================================================
-// ⏱️ v1.15: PODZIAŁ BUDŻETU PRZERW (ostatnia seria nie zabiera budżetu)
+// ⏱️ PODZIAŁ BUDŻETU PRZERW
 // ========================================================
 function allocateRest(sets, sessionSeconds, minRest = 40) {
   const n = sets.length;
@@ -1057,7 +1178,7 @@ function allocateRest(sets, sessionSeconds, minRest = 40) {
 }
 
 // ========================================================
-// 🏆 v1.15: WYKRYWANIE NOWYCH REKORDÓW W BOJACH KLASYCZNYCH
+// 🏆 WYKRYWANIE NOWYCH REKORDÓW W BOJACH KLASYCZNYCH
 // ========================================================
 const CLASSIC_LIFTS = {
   snatch: ['rwanie', 'snatch', 'rw'],
@@ -1071,17 +1192,15 @@ function detectClassicLift(name) {
   }
   return null;
 }
-// Zwraca listę { base, kg, prev } dla zaliczonych podejść w bojach klasycznych powyżej 1RM z profilu.
 function findPRCandidates(sets, profile) {
   const best = {};
   (sets || []).forEach(x => {
-    if (!x || !x.completed || x.failed) return;
+    if (!x || !x.completed) return;
     const b = detectClassicLift(x.name);
     if (!b) return;
     const kg = x.targetKg ?? x.kg;
-    if (Number.isFinite(kg) && (!best[b] || kg > best[b])) best[b] = kg;
+    if (Number.isFinite(kg) && kg > 0 && (!best[b] || kg > best[b])) best[b] = kg;
   });
-  // podrzut kompletny zawiera zarzut — rekord w podrzucie może podnieść też 1RM zarzutu
   if (best.jerk && (!best.clean || best.jerk > best.clean)) best.clean = best.jerk;
   const out = [];
   ['snatch', 'clean', 'jerk'].forEach(b => {
@@ -1091,10 +1210,9 @@ function findPRCandidates(sets, profile) {
   return out;
 }
 
-
-// Waga serii w rampie. Progresja wymuszona (min. +skok), ale NIGDY ponad sufit z widełek %Max.
-// Gdy brakuje stopni wagi na wszystkie serie, końcowe serie powtarzają ciężar sufitu.
+// Budowa ciężarów rampy (obsługuje też 0% jako ćwiczenie akcesoryjne = 0 kg)
 function buildRampWeights({ minPct, maxPct, sets, oneRM, intensity = 1, barWeight = 20, step = 2.5, barOnly = false }) {
+  if (minPct === 0 && maxPct === 0) return Array(sets).fill(0);
   if (barOnly) return Array(sets).fill(barWeight);
   const pcts = generateProgressivePercentages(minPct, maxPct, sets);
   const isRamp = maxPct > minPct;
@@ -1103,7 +1221,7 @@ function buildRampWeights({ minPct, maxPct, sets, oneRM, intensity = 1, barWeigh
   let prev = null;
   pcts.forEach(pct => {
     let raw = (pct * intensity / 100) * oneRM;
-    if (pct <= 30 && minPct === maxPct) raw = pct;   // pojedyncze wartości ≤30 = kilogramy
+    if (pct > 0 && pct <= 30 && minPct === maxPct) raw = pct;
     let kg = roundToStep(raw, barWeight, step);
     if (isRamp && prev !== null && kg > barWeight && kg <= prev) {
       kg = Math.round((prev + step) * 100) / 100;
@@ -1115,10 +1233,7 @@ function buildRampWeights({ minPct, maxPct, sets, oneRM, intensity = 1, barWeigh
   return out;
 }
 
-// --- PARSER TRENINGU ---
-// Obsługiwane zapisy po ukośniku:
-//   "3+3+3 powtórzenia, 3 serie"   "2+1 x 3" (powt. x serie, gdy lewa strona złożona)
-//   "3x2" lub "3 x 2" (serie x powt.)   "3+3+(3+3) powt."   procenty dziesiętne: "87.5", "60%"
+// --- PARSER TRENINGU (OBSŁUGUJE RÓWNIEŻ 0 / AKCESORIA) ---
 const PARSE_NUM = '\\d+(?:[.,]\\d+)?';
 const REPS_ATOM = '(?:\\d+|\\(\\s*\\d+(?:\\s*\\+\\s*\\d+)*\\s*\\))';
 const REPS_EXPR = REPS_ATOM + '(?:\\s*\\+\\s*' + REPS_ATOM + ')*';
@@ -1144,9 +1259,11 @@ function parseWorkoutTextLocal(text, defaultBase = "snatch") {
       const pctPart = line.slice(0, slash).trim();
       const restPart = line.slice(slash + 1).trim();
 
-      let minPct = 0, maxPct = 0, barOnly = false;
+      let minPct = -1, maxPct = -1, barOnly = false;
       if (/GRYF/i.test(pctPart)) {
         minPct = 20; maxPct = 20; barOnly = true;
+      } else if (/^(?:0|BW|MC|AKC)$/i.test(pctPart.replace(/%/g, '').trim())) {
+        minPct = 0; maxPct = 0;
       } else {
         const clean = pctPart.replace(/%/g, '');
         const range = clean.match(new RegExp('(' + PARSE_NUM + ')\\s*[-–—]\\s*(' + PARSE_NUM + ')'));
@@ -1171,7 +1288,7 @@ function parseWorkoutTextLocal(text, defaultBase = "snatch") {
       }
       reps = reps.replace(/\s+/g, '');
 
-      if (minPct > 0) {
+      if (minPct >= 0) {
         plan.push({
           name: currentExercise.name,
           base: currentExercise.base,
@@ -1180,14 +1297,13 @@ function parseWorkoutTextLocal(text, defaultBase = "snatch") {
           reps,
           sets,
           barOnly,
-          unmatched: currentExercise.unmatched
+          unmatched: currentExercise.unmatched && minPct > 0
         });
       }
     }
   }
   return plan;
 }
-// <PURE-LOGIC-END>
 
 function processText() {
   unlockAudioContext();
@@ -1220,7 +1336,7 @@ function loadMockPlan() {
     { name: "RW na wys (pauza pod kolanem) + 2 biodra na siad", base: "snatch", minPercent: 40, maxPercent: 60, reps: "2+2", sets: 4 },
     { name: "Zarzut na wys + siad przód", base: "clean", minPercent: 60, maxPercent: 75, reps: "2+2", sets: 4 },
     { name: "Podrzut z bloków (ZR + góra)", base: "jerk", minPercent: 70, maxPercent: 85, reps: "1+1", sets: 5 },
-    { name: "Ciąg zarzutowy (clean pull)", base: "clean", minPercent: 90, maxPercent: 105, reps: "3", sets: 3 }
+    { name: "Siad tył (Back Squat)", base: "clean", minPercent: 90, maxPercent: 105, reps: "3", sets: 3 }
   ];
   renderPlanEditor(mockPlan);
 }
@@ -1283,9 +1399,12 @@ function renderPlanEditor(plan) {
   plan.forEach((item, index) => {
     const analysis = analyzeExerciseTerminology(item.name, item.base || 'snatch');
     const baseLabel = { snatch: 'Rwanie', clean: 'Zarzut', jerk: 'Podrzut' }[item.base] || item.base;
-    const hint = analysis.matched
-      ? `<div style="font-size: 0.78rem; color: var(--text-muted); margin: -4px 0 10px;">${escapeHtml(analysis.explanation)}</div>`
-      : `<div style="font-size: 0.8rem; color: var(--warning); margin: -4px 0 10px;">⚠ Nie rozpoznano boju w nazwie — przyjęto: ${escapeHtml(baseLabel)}. Sprawdź wybór poniżej.</div>`;
+    const isAcc = item.minPercent === 0 && item.maxPercent === 0;
+    const hint = isAcc
+      ? `<div style="font-size: 0.78rem; color: var(--accent); margin: -4px 0 10px;">Akcesorium / ciężar własny (0 kg na sztandze)</div>`
+      : (analysis.matched
+          ? `<div style="font-size: 0.78rem; color: var(--text-muted); margin: -4px 0 10px;">${escapeHtml(analysis.explanation)}</div>`
+          : `<div style="font-size: 0.8rem; color: var(--warning); margin: -4px 0 10px;">⚠ Nie rozpoznano boju w nazwie — przyjęto: ${escapeHtml(baseLabel)}. Sprawdź wybór poniżej.</div>`);
     const barNote = item.barOnly
       ? `<div style="font-size: 0.8rem; color: var(--accent); margin: -4px 0 10px;">Sam gryf (waga gryfu z profilu)</div>` : '';
     const div = document.createElement('div');
@@ -1339,7 +1458,6 @@ function renderPlanEditor(plan) {
   updatePlanPreview();
 }
 
-// v1.15: odczyt edytora bez walidacji (do dodawania/usuwania pozycji)
 function syncPlanFromEditor() {
   activeWorkout.plan = activeWorkout.plan.map((orig, i) => {
     const g = id => document.getElementById(`plan-${id}-${i}`);
@@ -1372,7 +1490,6 @@ function addPlanItem() {
   if (last) { last.scrollIntoView({ block: 'center' }); last.select(); }
 }
 
-// v1.15: podgląd ciężarów rampy i szacunek czasu na żywo
 function updatePlanPreview() {
   const profile = appData.profiles.find(x => x.id === appData.currentProfileId);
   if (!profile) return;
@@ -1386,12 +1503,16 @@ function updatePlanPreview() {
     const minPct = parseFloat(g('min').value), maxPct = parseFloat(g('max').value);
     const sets = parseInt(g('sets').value, 10);
     const reps = g('reps').value.replace(/\s+/g, '');
-    const ok = Number.isFinite(minPct) && minPct > 0 && Number.isFinite(maxPct) && maxPct > 0 &&
+    const ok = Number.isFinite(minPct) && minPct >= 0 && Number.isFinite(maxPct) && maxPct >= 0 &&
       Number.isInteger(sets) && sets >= 1 && sets <= 30 && /^[\d()+]+$/.test(reps) && parseRepsNumber(reps) > 0;
     if (!ok) { out.textContent = '— uzupełnij poprawnie pola, aby zobaczyć ciężary —'; return; }
     const item = { name: g('name').value, base: g('base').value, minPct, maxPct, reps, sets,
       barOnly: !!orig.barOnly && minPct === 20 && maxPct === 20 };
     items.push(item);
+    if (minPct === 0 && maxPct === 0) {
+      out.textContent = `Ciężar własny / akcesorium • ${sets} serii × ${reps}`;
+      return;
+    }
     const oneRM = profile[item.base] || 0;
     const w = buildRampWeights({ minPct, maxPct, sets, oneRM, intensity, barWeight: profile.barWeight, step: profile.weightStep, barOnly: item.barOnly });
     const kgMode = minPct === maxPct && minPct <= 30 && !item.barOnly ? ' (wartość ≤30 traktowana jako kg)' : '';
@@ -1411,11 +1532,11 @@ function updatePlanPreview() {
     (over > 30 ? `<br><span style="color: var(--warning);">⚠ Plan nie mieści się w czasie — przewidywane przekroczenie ok. ${Math.ceil(over / 60)} min (minimalna przerwa 40 s).</span>` : '');
 }
 
-// Spłaszczenie serii, kalkulacja wag i przerw (wspólne dla podglądu i startu)
 function buildFlattenedSets(items, profile, intensityLevel, totalMin) {
   const flat = [];
   items.forEach((item, index) => {
     const { name, base, minPct, maxPct, reps, sets, barOnly } = item;
+    const isBodyweight = (minPct === 0 && maxPct === 0);
     let baseWeight = profile.snatch;
     if (base === 'clean') baseWeight = profile.clean;
     else if (base === 'jerk') baseWeight = profile.jerk;
@@ -1442,10 +1563,10 @@ function buildFlattenedSets(items, profile, intensityLevel, totalMin) {
         setWeightScore: intensityWeight * repsMultiplier,
         setNum: sIdx + 1,
         totalSetsOfEx: sets,
-        percent: baseWeight > 0 ? Math.round(targetKg / baseWeight * 100) : 0, // rzeczywisty % 1RM
+        percent: (!isBodyweight && baseWeight > 0) ? Math.round(targetKg / baseWeight * 100) : 0,
         nominalPercent: pct,
-        completed: false,
-        failed: false
+        isBodyweight,
+        completed: false
       });
     });
   });
@@ -1454,7 +1575,6 @@ function buildFlattenedSets(items, profile, intensityLevel, totalMin) {
   return flat;
 }
 
-// Odczyt i walidacja edytora planu (krok 2). Zwraca tablicę pozycji albo null przy błędzie.
 function readPlanEditor() {
   const items = [];
   let firstBad = null;
@@ -1477,8 +1597,8 @@ function readPlanEditor() {
     const sets = parseInt(setsEl.value, 10);
 
     mark(nameEl, name.length > 0);
-    mark(minEl, Number.isFinite(minPct) && minPct > 0 && minPct <= 200);
-    mark(maxEl, Number.isFinite(maxPct) && maxPct > 0 && maxPct <= 200);
+    mark(minEl, Number.isFinite(minPct) && minPct >= 0 && minPct <= 200);
+    mark(maxEl, Number.isFinite(maxPct) && maxPct >= 0 && maxPct <= 200);
     mark(repsEl, /^[\d()+]+$/.test(reps) && parseRepsNumber(reps) > 0);
     mark(setsEl, Number.isInteger(sets) && sets >= 1 && sets <= 30);
 
@@ -1517,7 +1637,6 @@ function startWorkout() {
   activeWorkout.isPaused = false;
   resetPauseUI();
 
-  // Spłaszczenie serii, wagi (progresja wymuszona, z sufitem %Max) i budżet przerw
   activeWorkout.flattenedSets = buildFlattenedSets(items, profile, intensityLevel, totalMin);
   activeWorkout.mainLift = document.getElementById('session-main-lift').value;
   activeWorkout.plan = items.map(i => ({ name: i.name, base: i.base, minPercent: i.minPct, maxPercent: i.maxPct, reps: i.reps, sets: i.sets, barOnly: i.barOnly }));
@@ -1533,7 +1652,6 @@ function startWorkout() {
   requestWakeLock();
 }
 
-// --- KALKULACJA TONAŻU ROZDZIELONEGO NA BOJE ---
 function calculateCurrentTonnage() {
   let snatchTonnage = 0;
   let cleanTonnage = 0;
@@ -1541,17 +1659,12 @@ function calculateCurrentTonnage() {
 
   for (let i = 0; i < activeWorkout.flattenedSets.length; i++) {
     const s = activeWorkout.flattenedSets[i];
-    if (s.completed) {
+    if (s.completed && !s.isBodyweight) {
       const vol = (s.targetKg * s.repsNumeric);
-      if (s.base === 'snatch') {
-        snatchTonnage += vol;
-      } else if (s.base === 'clean') {
-        cleanTonnage += vol;
-      } else if (s.base === 'jerk') {
-        jerkTonnage += vol;
-      } else {
-        snatchTonnage += vol;
-      }
+      if (s.base === 'snatch') snatchTonnage += vol;
+      else if (s.base === 'clean') cleanTonnage += vol;
+      else if (s.base === 'jerk') jerkTonnage += vol;
+      else snatchTonnage += vol;
     }
   }
 
@@ -1587,7 +1700,7 @@ function resetPauseUI() {
 }
 
 // ========================================================
-// 🔒 WAKE LOCK (ekran nie gaśnie w trakcie treningu)
+// 🔒 WAKE LOCK
 // ========================================================
 let wakeLockSentinel = null;
 async function requestWakeLock() {
@@ -1596,7 +1709,7 @@ async function requestWakeLock() {
     wakeLockSentinel = await navigator.wakeLock.request('screen');
     wakeLockSentinel.addEventListener('release', () => { wakeLockSentinel = null; });
   } catch (e) {
-    wakeLockSentinel = null; // brak wsparcia / odmowa — aplikacja działa dalej
+    wakeLockSentinel = null;
   }
 }
 function releaseWakeLock() {
@@ -1709,8 +1822,27 @@ function discardSession() {
 }
 
 // ========================================================
-// 🖥️ HUD
+// 🖥️ HUD Z KOREKTĄ WAGI W LOCIE, TALERZAMI IWF I INSTRUKCJĄ WYMIANY
 // ========================================================
+function adjustCurrentWeight(direction) {
+  if (activeWorkout.phase !== 'training') return;
+  const profile = appData.profiles.find(x => x.id === appData.currentProfileId);
+  const current = activeWorkout.flattenedSets[activeWorkout.currentSetIndex];
+  if (!current || current.isBodyweight) return;
+
+  const step = activeWorkout.weightStep || 2.5;
+  const newKg = Math.max(profile.barWeight, Math.round((current.targetKg + direction * step) * 100) / 100);
+  current.targetKg = newKg;
+
+  let baseWeight = profile.snatch;
+  if (current.base === 'clean') baseWeight = profile.clean;
+  else if (current.base === 'jerk') baseWeight = profile.jerk;
+  current.percent = baseWeight > 0 ? Math.round(newKg / baseWeight * 100) : 0;
+
+  playBeep(direction > 0 ? 750 : 500, 0.08);
+  renderHUD(true);
+}
+
 function renderHUD(keepRest = false) {
   const profile = appData.profiles.find(x => x.id === appData.currentProfileId);
   const current = activeWorkout.flattenedSets[activeWorkout.currentSetIndex];
@@ -1722,10 +1854,18 @@ function renderHUD(keepRest = false) {
   document.getElementById('hud-exercise-name').textContent = current.name;
   document.getElementById('hud-exercise-reps').textContent = current.reps;
 
-  document.getElementById('hud-weight').textContent = current.targetKg.toFixed(1);
-  document.getElementById('hud-pct-val').textContent = current.percent <= 30 && current.targetKg <= (profile.barWeight + 5)
-    ? `ROZGRZEWKA`
-    : `${current.percent}% 1RM`;
+  const adjRow = document.getElementById('hud-weight-adj-row');
+  if (current.isBodyweight) {
+    document.getElementById('hud-weight').textContent = "BW";
+    document.getElementById('hud-pct-val').textContent = "AKCESORIUM";
+    adjRow.classList.add('hidden');
+  } else {
+    document.getElementById('hud-weight').textContent = current.targetKg.toFixed(1);
+    document.getElementById('hud-pct-val').textContent = current.percent <= 30 && current.targetKg <= (profile.barWeight + 5)
+      ? `ROZGRZEWKA`
+      : `${current.percent}% 1RM`;
+    adjRow.classList.remove('hidden');
+  }
 
   document.getElementById('hud-ex-set').textContent = `${current.exerciseIndex} / ${current.setNum}`;
   document.getElementById('hud-ex-set-sub').textContent = `Ćw. ${current.exerciseIndex} z ${current.totalExercises} • Seria ${current.setNum} z ${current.totalSetsOfEx}`;
@@ -1733,17 +1873,30 @@ function renderHUD(keepRest = false) {
 
   const tonnageBreakdown = calculateCurrentTonnage();
   document.getElementById('hud-tonnage').textContent = tonnageBreakdown.total.toLocaleString('pl-PL');
-  const failedCount = activeWorkout.flattenedSets.filter(x => x.failed).length;
-  document.getElementById('hud-tonnage-sub').textContent = failedCount ? `zaliczony • ✗ ${failedCount} spal.` : 'zaliczony tonaż';
+  document.getElementById('hud-tonnage-sub').textContent = 'zaliczony tonaż';
 
-  document.getElementById('hud-plates').textContent = calculatePlates(current.targetKg, profile.barWeight);
+  // Kolorowe talerze IWF
+  document.getElementById('hud-plates').innerHTML = renderPlatesHTML(current.targetKg, profile.barWeight, current.isBodyweight);
 
+  // Podgląd następnej serii + dokładna instrukcja wymiany krążków (Zdejmij / Załóż)
   if (next) {
-    const diff = Math.round((next.targetKg - current.targetKg) * 100) / 100;
-    let changeText = "Ten sam ciężar";
-    if (diff > 0) changeText = `Dołóż po ${Number((diff / 2).toFixed(2))} kg na stronę`;
-    if (diff < 0) changeText = `Zdejmij po ${Number((Math.abs(diff) / 2).toFixed(2))} kg ze strony`;
-    document.getElementById('hud-next-preview').innerHTML = `<strong>👉 Następna:</strong> ${escapeHtml(next.name)} (${escapeHtml(next.reps)} powt.) — <strong>${next.targetKg.toFixed(1)} kg</strong> (${changeText})`;
+    const nextWeightLabel = next.isBodyweight ? 'Ciężar własny' : `${next.targetKg.toFixed(1)} kg`;
+    let swapHtml = '';
+
+    if (!current.isBodyweight && !next.isBodyweight) {
+      const { toRemove, toAdd } = computePlateSwap(current.targetKg, next.targetKg, profile.barWeight);
+      if (toRemove.length === 0 && toAdd.length === 0) {
+        swapHtml = `<div class="plate-swap-box" style="color: var(--text-muted);">Ten sam zestaw talerzy na gryfie</div>`;
+      } else {
+        const parts = [];
+        if (toRemove.length > 0) parts.push(`<span class="swap-remove">Zdejmij po: [${toRemove.join(' + ')}]</span>`);
+        if (toAdd.length > 0) parts.push(`<span class="swap-add">Załóż po: [${toAdd.join(' + ')}]</span>`);
+        swapHtml = `<div class="plate-swap-box">${parts.join(' &nbsp;|&nbsp; ')}</div>`;
+      }
+    }
+
+    document.getElementById('hud-next-preview').innerHTML =
+      `<strong>👉 Następna:</strong> ${escapeHtml(next.name)} (${escapeHtml(next.reps)} powt.) — <strong>${nextWeightLabel}</strong>${swapHtml}`;
 
     document.querySelector('.btn-next').innerHTML = "NASTĘPNA SERIA &#187;";
   } else {
@@ -1758,7 +1911,7 @@ function renderHUD(keepRest = false) {
 }
 
 // ========================================================
-// ⏱️ TIMER OPARTY NA ZNACZNIKACH CZASU (odporny na throttling w tle)
+// ⏱️ TIMER
 // ========================================================
 function startTimer() {
   clearInterval(activeWorkout.intervalId);
@@ -1775,7 +1928,6 @@ function timerTick() {
 
   if (activeWorkout.isPaused) { updateTimersDisplay(); return; }
 
-  // budżet czasu sesji; nadwyżka ponad 00:00 liczy się jako przekroczenie (+MM:SS)
   const mainLeft = activeWorkout.mainTimeRemaining - delta;
   if (mainLeft >= 0) {
     activeWorkout.mainTimeRemaining = mainLeft;
@@ -1809,13 +1961,17 @@ function vibrate(pattern) {
   try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) {}
 }
 
-// failed = true → podejście spalone (nie wlicza się do tonażu ani rekordów)
-function completeSet(manualClick = true, failed = false) {
+// Zabezpieczenie debounce 400ms przy kliknięciu manualnym (ochrona przed podwójnym tapnięciem)
+function completeSet(manualClick = true) {
   if (activeWorkout.phase !== 'training') return;
-  if (manualClick) playBeep(failed ? 300 : 700, failed ? 0.2 : 0.1);
+  if (manualClick) {
+    const now = Date.now();
+    if (now - activeWorkout.lastCompleteClick < 400) return;
+    activeWorkout.lastCompleteClick = now;
+    playBeep(700, 0.1);
+  }
   const cur = activeWorkout.flattenedSets[activeWorkout.currentSetIndex];
-  cur.completed = !failed;
-  cur.failed = !!failed;
+  cur.completed = true;
 
   if (activeWorkout.currentSetIndex < activeWorkout.flattenedSets.length - 1) {
     activeWorkout.currentSetIndex++;
@@ -1837,7 +1993,6 @@ function enterCooldown() {
   startCooldown();
 }
 
-// v1.15: ręczna korekta przerwy (np. dłuższa po ciężkim podejściu)
 function adjustRest(deltaSec) {
   if (activeWorkout.phase !== 'training') return;
   activeWorkout.restRemaining = Math.max(1, Math.min(15 * 60, activeWorkout.restRemaining + deltaSec));
@@ -1850,10 +2005,10 @@ function prevSet() {
   if (activeWorkout.currentSetIndex > 0) {
     playBeep(400, 0.1);
     const a = activeWorkout.flattenedSets[activeWorkout.currentSetIndex];
-    a.completed = false; a.failed = false;
+    a.completed = false;
     activeWorkout.currentSetIndex--;
     const b = activeWorkout.flattenedSets[activeWorkout.currentSetIndex];
-    b.completed = false; b.failed = false;
+    b.completed = false;
     renderHUD();
   }
 }
@@ -1867,23 +2022,20 @@ function togglePauseTimer() {
 
 function abortWorkout() {
   if (!confirm("Czy na pewno chcesz przerwać bieżący trening?")) return;
-  const doneCount = activeWorkout.flattenedSets.filter(x => x.completed || x.failed).length;
+  const doneCount = activeWorkout.flattenedSets.filter(x => x.completed).length;
   if (doneCount > 0 && confirm(`Zapisać ${doneCount} wykonanych serii w historii?\n\nOK = przejdź do podsumowania i zapisu\nAnuluj = odrzuć trening`)) {
     enterCooldown();
     return;
   }
-  {
-    clearInterval(activeWorkout.intervalId);
-    activeWorkout.phase = 'idle';
-    activeWorkout.isPaused = false;
-    resetPauseUI();
-    releaseWakeLock();
-    clearSession();
-    showStep(1);
-  }
+  clearInterval(activeWorkout.intervalId);
+  activeWorkout.phase = 'idle';
+  activeWorkout.isPaused = false;
+  resetPauseUI();
+  releaseWakeLock();
+  clearSession();
+  showStep(1);
 }
 
-// Po powrocie do aplikacji: odśwież blokadę ekranu, dźwięk i przelicz czas
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { saveSession(); return; }
   if (activeWorkout.phase !== 'idle') requestWakeLock();
@@ -1892,15 +2044,13 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', saveSession);
 
-// v1.15: skróty klawiszowe na pomoście (tablet/laptop z klawiaturą)
+// Bezpieczne skróty klawiszowe (bez Enter/Spacji wywołujących przypadkowy skok przy fokusie)
 document.addEventListener('keydown', (e) => {
   if (activeWorkout.phase !== 'training') return;
   const t = e.target && e.target.tagName;
-  if (t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT') return;
-  if (t === 'BUTTON' && (e.key === ' ' || e.key === 'Enter')) return; // natywny klik przycisku
-  if (e.key === ' ' || e.key === 'ArrowRight' || e.key === 'Enter') { e.preventDefault(); completeSet(true); }
+  if (t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT' || t === 'BUTTON') return;
+  if (e.key === 'ArrowRight') { e.preventDefault(); completeSet(true); }
   else if (e.key === 'ArrowLeft') { e.preventDefault(); prevSet(); }
-  else if (e.key === 'x' || e.key === 'X') { completeSet(true, true); }
   else if (e.key === 'p' || e.key === 'P') { togglePauseTimer(); }
   else if (e.key === '+' || e.key === '=') { adjustRest(15); }
   else if (e.key === '-') { adjustRest(-15); }
@@ -1930,7 +2080,6 @@ function startCooldown() {
      document.getElementById('cd-qpoints').textContent = age >= 30 ? qMasters.toFixed(2) : qPoints.toFixed(2);
   }
   
-  // v1.15: ranking tylko w obrębie bieżącego profilu
   let pastTonnages = appData.history
     .filter(h => !h.profileId || h.profileId === appData.currentProfileId)
     .map(h => (typeof h.tonnage === 'object' ? h.tonnage.total : h.tonnage) || 0);
@@ -1953,19 +2102,16 @@ function startCooldown() {
   }
   document.getElementById('cooldown-ranking-text').innerHTML = `<span style="font-size: 1.8rem; font-weight: 900; color: #fff;">${rankingText}</span>`;
 
-  // v1.15: podsumowanie wykonania
   const sets = activeWorkout.flattenedSets;
   const done = sets.filter(x => x.completed).length;
-  const failed = sets.filter(x => x.failed).length;
   const endT = activeWorkout.trainingEndedAt || Date.now();
   const durSec = activeWorkout.startTime ? Math.max(0, (endT - new Date(activeWorkout.startTime).getTime()) / 1000) : 0;
   document.getElementById('cooldown-summary').innerHTML =
-    `Zaliczone serie: <strong>${done} / ${sets.length}</strong>` + (failed ? ` • spalone: <strong style="color: var(--danger);">${failed}</strong>` : '') +
+    `Zaliczone serie: <strong>${done} / ${sets.length}</strong>` +
     `<br>Czas części głównej: <strong>${fmtClock(durSec)}</strong> (plan ${activeWorkout.mainTimeMinutes} min)`;
 
   renderPRBox();
 
-  // zegar oparty na znaczniku czasu — odporny na wygaszenie ekranu i wznowienie sesji
   if (!activeWorkout.cooldownEndsAt) activeWorkout.cooldownEndsAt = Date.now() + COOLDOWN_SECONDS * 1000;
   let beeped = false;
   const tick = () => {
@@ -1983,7 +2129,6 @@ function startCooldown() {
   cooldownInterval = setInterval(tick, 500);
 }
 
-// v1.15: nowe rekordy w bojach klasycznych → propozycja aktualizacji 1RM
 const BASE_LABELS = { snatch: 'Rwanie', clean: 'Zarzut', jerk: 'Podrzut' };
 function renderPRBox() {
   const box = document.getElementById('cd-pr-box');
@@ -2017,19 +2162,16 @@ function finishFullWorkout() {
     totalSets: activeWorkout.flattenedSets.length,
     tonnage: currentTonnageObj,
     plan: activeWorkout.plan,
-    // faktyczne ciężary i serie (do późniejszej analizy)
     sets: activeWorkout.flattenedSets.map(s => ({
       name: s.name, base: s.base, kg: s.targetKg, reps: s.reps, repsNumeric: s.repsNumeric,
-      percent: s.percent, completed: s.completed, failed: !!s.failed
+      percent: s.percent, completed: s.completed
     })),
     completed: true,
-    // v1.15: metadane sesji
-    appVersion: '1.15',
+    appVersion: '1.16',
     mainLift: activeWorkout.mainLift,
     intensity: activeWorkout.intensityMultiplier,
     plannedMin: activeWorkout.mainTimeMinutes,
     durationSec: activeWorkout.startTime ? Math.round(((activeWorkout.trainingEndedAt || Date.now()) - new Date(activeWorkout.startTime).getTime()) / 1000) : null,
-    failedSets: activeWorkout.flattenedSets.filter(s => s.failed).length,
     bodyweight: profile ? profile.bodyweight : null,
     prs: activeWorkout.prs || []
   };
@@ -2044,6 +2186,55 @@ function finishFullWorkout() {
   showStep(1);
 }
 
+// ========================================================
+// 📈 WYKRES TRENDU TONAŻU (SVG) W HISTORII
+// ========================================================
+function renderHistoryChart(rows) {
+  const container = document.getElementById('history-chart-container');
+  const svgWrap = document.getElementById('history-svg-chart');
+  const valid = rows
+    .slice(0, 12)
+    .reverse()
+    .map(r => ({
+      date: new Date(r.h.date),
+      val: (typeof r.h.tonnage === 'object' ? r.h.tonnage.total : r.h.tonnage) || 0
+    }))
+    .filter(x => x.val > 0);
+
+  if (valid.length < 2) {
+    container.classList.add('hidden');
+    return;
+  }
+
+  container.classList.remove('hidden');
+  const W = 540, H = 140, padX = 28, padY = 22;
+  const maxVal = Math.max(...valid.map(x => x.val));
+  const minVal = Math.min(...valid.map(x => x.val)) * 0.85;
+  const range = Math.max(1, maxVal - minVal);
+
+  const pts = valid.map((d, i) => {
+    const x = padX + (i / (valid.length - 1)) * (W - 2 * padX);
+    const y = H - padY - ((d.val - minVal) / range) * (H - 2 * padY);
+    return { x, y, val: d.val, label: `${d.date.getDate()}.${d.date.getMonth() + 1}` };
+  });
+
+  const polyline = pts.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  const area = `${pts[0].x.toFixed(1)},${H - padY} ${polyline} ${pts[pts.length - 1].x.toFixed(1)},${H - padY}`;
+
+  const dots = pts.map(p => `
+    <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" fill="#38bdf8" stroke="#090d16" stroke-width="1.5"/>
+    <text x="${p.x.toFixed(1)}" y="${(p.y - 8).toFixed(1)}" fill="#f8fafc" font-size="10" font-weight="700" text-anchor="middle">${Math.round(p.val)}</text>
+    <text x="${p.x.toFixed(1)}" y="${H - 5}" fill="#94a3b8" font-size="9" text-anchor="middle">${p.label}</text>
+  `).join('');
+
+  svgWrap.innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" style="width: 100%; height: auto; display: block;">
+      <polygon points="${area}" fill="rgba(56, 189, 248, 0.15)"/>
+      <polyline points="${polyline}" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      ${dots}
+    </svg>`;
+}
+
 function showHistory() {
   const list = document.getElementById('history-list');
   const showAll = document.getElementById('history-all-profiles').checked;
@@ -2051,6 +2242,9 @@ function showHistory() {
   const rows = appData.history
     .map((h, idx) => ({ h, idx }))
     .filter(({ h }) => showAll || !h.profileId || h.profileId === appData.currentProfileId);
+
+  renderHistoryChart(rows);
+
   if (rows.length === 0) {
     list.innerHTML = '<div style="color: var(--text-muted); text-align: center; padding: 20px;">Brak zapisanych treningów dla tego profilu.</div>';
   } else {
@@ -2067,15 +2261,12 @@ function showHistory() {
         </div>`;
       }
 
-      // najcięższe zaliczone podejście w każdym boju bazowym
       const details = [];
       if (Array.isArray(h.sets)) {
         const best = {};
-        h.sets.forEach(x => { if (x && x.completed && Number.isFinite(x.kg) && (!best[x.base] || x.kg > best[x.base])) best[x.base] = x.kg; });
+        h.sets.forEach(x => { if (x && x.completed && Number.isFinite(x.kg) && x.kg > 0 && (!best[x.base] || x.kg > best[x.base])) best[x.base] = x.kg; });
         const bestTxt = Object.entries(best).map(([b, kg]) => `${BASE_LABELS[b] || b} ${fmtKg(kg)}`).join(' • ');
         if (bestTxt) details.push(`Max: ${bestTxt} kg`);
-        const failed = h.failedSets ?? h.sets.filter(x => x && x.failed).length;
-        if (failed) details.push(`✗ spalone: ${failed}`);
       }
       if (Number.isFinite(h.durationSec)) details.push(`czas ${fmtClock(h.durationSec)}${h.plannedMin ? ` / ${h.plannedMin} min` : ''}`);
       if (Number.isFinite(h.intensity)) details.push(`int. ×${h.intensity.toFixed(2)}`);
@@ -2120,8 +2311,6 @@ function showStep(step) {
 // ========================================================
 // 🏆 METODYKA IWF I ALGORYTMY WYCZYNOWE MASTERS
 // ========================================================
-
-// Stałe Sinclair IWF (2025-2028)
 function getSinclairCoeff(bw, gender = 'male') {
     const A = gender === 'male' ? 0.700767794 : 0.674107962;
     const b = gender === 'male' ? 201.159007 : 163.918008;
@@ -2130,7 +2319,6 @@ function getSinclairCoeff(bw, gender = 'male') {
     return Math.pow(10, A * Math.pow(Math.log10(bw / b), 2));
 }
 
-// Tabele współczynników wiekowych IMWA Age Factors 2025
 function getMeltzerFaberCoeff(age, gender = 'male') {
     if (!Number.isFinite(age) || age < 30) return 1.0;
     const imwaMen = {
@@ -2157,7 +2345,6 @@ function getMeltzerFaberCoeff(age, gender = 'male') {
     return table[Math.round(age)] || 1.0;
 }
 
-// System Q-Points i Q-Masters
 function getQPoints(total, bw, gender, options = {}) {
     if (!Number.isFinite(total) || !Number.isFinite(bw) || total <= 0 || bw <= 0) return 0;
     const normalizedBw = options.useNordicFloor ? (gender === 'female' ? Math.max(bw, 41) : Math.max(bw, 50)) : bw;
